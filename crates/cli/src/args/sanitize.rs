@@ -1,24 +1,108 @@
-use clap::Subcommand;
-use strapd_core::sanitize::{Categories, Category};
+use clap::{Subcommand, ValueEnum};
+use std::path::{Path, PathBuf};
+use strapd_core::sanitize::{
+    Categories, Category, Escape, Selection, pii, pii::Category as PiiCategory,
+};
 
-const PII_HELP: &str = "Mask personal identifiers locally. Select categories with flags (default: all). Pass TEXT or pipe stdin. See docs/usage.md for examples.";
-const SECRETS_HELP: &str = "Redact secrets locally. Select categories with flags (default: all). Pass TEXT or pipe stdin. See docs/usage.md for examples.";
+const PII_HELP: &str = "Sanitize personal identifiers locally. Select categories with flags (default: all PII). Pass TEXT or pipe stdin. See docs/usage.md for examples.";
+const SECRETS_HELP: &str = "Sanitize secrets locally. Select categories with flags (default: all secrets). Pass TEXT or pipe stdin. See docs/usage.md for examples.";
 
 #[derive(Subcommand, Debug)]
 pub enum SanitizeOperation {
-    /// Redact recognized secrets from text (alias: `redact`)
+    /// Sanitize recognized secrets (alias: `redact`)
     #[command(aliases = ["redact"], long_about = SECRETS_HELP)]
     Secrets(SecretsArgs),
-    /// Mask or pseudonymize personal identifiers locally
+    /// Sanitize personal identifiers
     #[command(long_about = PII_HELP)]
     Pii(PiiArgs),
+    /// Run all sanitization checks, including secrets and personal identifiers
+    All(SanitizeInput),
+}
+
+pub enum ReversibleMode {
+    Tokenize,
+    Detokenize(Escape),
+}
+
+pub struct ReversibleArgs<'a> {
+    pub text: Option<&'a str>,
+    pub vault: &'a Path,
+    pub selection: Selection,
+    pub mode: ReversibleMode,
+}
+
+impl SanitizeOperation {
+    pub fn reversible(&self) -> Option<ReversibleArgs<'_>> {
+        let (input, selection) = match self {
+            Self::Pii(args) => (
+                &args.input,
+                Selection {
+                    secrets: Categories::NONE,
+                    pii: args.categories(),
+                },
+            ),
+            Self::Secrets(args) => (
+                &args.input,
+                Selection {
+                    secrets: args.categories(),
+                    pii: pii::Categories::NONE,
+                },
+            ),
+            Self::All(input) => (input, Selection::ALL),
+        };
+        Some(ReversibleArgs {
+            text: input.text.as_deref(),
+            vault: input.vault.as_deref()?,
+            selection,
+            mode: if input.detokenize {
+                ReversibleMode::Detokenize(input.escape.unwrap_or_default().escape())
+            } else {
+                ReversibleMode::Tokenize
+            },
+        })
+    }
+}
+
+/// Encoding applied to values restored into a JSON string.
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub enum EscapeArg {
+    #[default]
+    None,
+    Json,
+}
+
+impl EscapeArg {
+    pub fn escape(self) -> Escape {
+        match self {
+            Self::None => Escape::None,
+            Self::Json => Escape::Json,
+        }
+    }
+}
+
+#[derive(clap::Args, Debug)]
+pub struct SanitizeInput {
+    /// Text to sanitize; otherwise read stdin
+    pub text: Option<String>,
+    /// Replace selected values with reversible tokens and save them in a vault
+    #[arg(long, group = "reversible_mode", requires = "vault")]
+    tokenize: bool,
+    /// Restore selected tokens from a vault, streaming stdin
+    #[arg(long, group = "reversible_mode", requires = "vault")]
+    detokenize: bool,
+    /// Vault file holding token values
+    #[arg(long, value_name = "PATH", requires = "reversible_mode")]
+    vault: Option<PathBuf>,
+    /// Escape restored values for this context (default: none)
+    #[arg(long, value_enum, requires = "detokenize", conflicts_with = "tokenize")]
+    escape: Option<EscapeArg>,
 }
 
 #[derive(clap::Args, Debug)]
 #[command(about = "Mask or pseudonymize personal identifiers offline")]
 pub struct PiiArgs {
-    /// Text to sanitize; otherwise read stdin
-    pub text: Option<String>,
+    #[command(flatten)]
+    pub input: SanitizeInput,
     /// Select all categories (conflicts with individual category flags)
     #[arg(long, conflicts_with_all = ["ip_addresses", "emails", "phone_numbers", "payment_cards", "aadhaar", "pan"])]
     pub all: bool,
@@ -41,28 +125,27 @@ pub struct PiiArgs {
     #[arg(long)]
     pub pan: bool,
     /// Use numbered placeholders, consistent within this run
-    #[arg(long, short = 'p')]
+    #[arg(long, short = 'p', conflicts_with = "reversible_mode")]
     pub pseudonymize: bool,
 }
 
 impl PiiArgs {
     pub fn categories(&self) -> strapd_core::sanitize::pii::Categories {
-        use strapd_core::sanitize::pii::{Categories, Category};
-        let mut selected = Categories::NONE;
+        let mut selected = pii::Categories::NONE;
         for (enabled, category) in [
-            (self.ip_addresses, Category::IpAddresses),
-            (self.emails, Category::Emails),
-            (self.phone_numbers, Category::PhoneNumbers),
-            (self.payment_cards, Category::PaymentCards),
-            (self.aadhaar, Category::Aadhaar),
-            (self.pan, Category::Pan),
+            (self.ip_addresses, PiiCategory::IpAddresses),
+            (self.emails, PiiCategory::Emails),
+            (self.phone_numbers, PiiCategory::PhoneNumbers),
+            (self.payment_cards, PiiCategory::PaymentCards),
+            (self.aadhaar, PiiCategory::Aadhaar),
+            (self.pan, PiiCategory::Pan),
         ] {
             if enabled {
                 selected = selected.with(category);
             }
         }
-        if self.all || selected == Categories::NONE {
-            Categories::ALL
+        if self.all || selected == pii::Categories::NONE {
+            pii::Categories::ALL
         } else {
             selected
         }
@@ -72,8 +155,8 @@ impl PiiArgs {
 #[derive(clap::Args, Debug)]
 #[command(about = "Redact recognizable secrets from text locally")]
 pub struct SecretsArgs {
-    /// Text to sanitize; if omitted, read text from stdin
-    pub text: Option<String>,
+    #[command(flatten)]
+    pub input: SanitizeInput,
 
     /// Select all categories (cannot be combined with category flags)
     #[arg(long, conflicts_with_all = [

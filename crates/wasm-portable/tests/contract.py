@@ -64,11 +64,15 @@ class Core:
         # Inputs transfer to the guest; copy output before generated post-return.
         args = []
         for value in inputs:
-            if isinstance(value, str):
-                data = value.encode("utf-8")
-                pointer = self.exports["cabi_realloc"](self.store, 0, 0, 1, len(data))
-                self.memory.write(self.store, data, pointer)
-                args.extend((pointer, len(data)))
+            if isinstance(value, (str, bytes)):
+                data = value.encode("utf-8") if isinstance(value, str) else value
+                args.extend((self.write(data), len(data)))
+            elif isinstance(value, list):
+                entries = bytearray()
+                for text in value:
+                    data = text.encode("utf-8")
+                    entries.extend(struct.pack("<II", self.write(data), len(data)))
+                args.extend((self.write(entries, align=4), len(value)))
             else:
                 args.append(value)
         result = self.exports[name](self.store, *args)
@@ -85,10 +89,26 @@ class Core:
             if kind == "diff":
                 added, removed = self.words(result + 8)
                 return {"hunks": self.read_list(result, 24, self.diff_hunk),
-                        "added": added, "removed": removed}
+                         "added": added, "removed": removed}
+            if kind in ("tokenized", "restored"):
+                tag = self.memory.read(self.store, result, result + 1)[0]
+                assert tag in (0, 1)
+                if tag:
+                    return self.read_string(result + 4)
+                if kind == "restored":
+                    return self.read_string(result + 4), self.read_string(result + 12)
+                pointer, length = self.words(result + 12)
+                return (self.read_list(result + 4, 8, self.read_string),
+                        bytes(self.memory.read(self.store, pointer, pointer + length)))
             return self.read_string(result)
         finally:
             self.exports["cabi_post_" + name](self.store, result)
+
+    def write(self, data, align=1):
+        pointer = self.exports["cabi_realloc"](self.store, 0, 0, align, len(data))
+        if data:
+            self.memory.write(self.store, data, pointer)
+        return pointer
 
     def words(self, pointer):
         return struct.unpack("<II", self.memory.read(self.store, pointer, pointer + 8))
@@ -131,6 +151,23 @@ def record_value(value):
     if isinstance(value, list):
         return [record_value(item) for item in value]
     return value
+
+
+def verify_core_tokenization(core):
+    tokenized = lambda texts, state: core.call("tokenize", texts, state, 255, 63, kind="tokenized")
+    restore = lambda carry, chunk, state: core.call(
+        "detokenize", carry, chunk, state, 255, 63, 0, kind="restored"
+    )
+    texts, state = tokenized(["password=alpha", "bob@example.com"], b"")
+    assert texts == ["password=[PASSWORD_1]", "[EMAIL_1]"]
+    assert restore("", " ".join(texts), state) == ("password=alpha bob@example.com", "")
+    first, carry = restore("", "password=[PASS", state)
+    assert (first, carry) == ("password=", "[PASS")
+    assert restore(carry, "WORD_1]", state) == ("alpha", "")
+    assert tokenized(["plain"], b"bad") == "Vault state is invalid"
+    assert restore("", "[PASSWORD_1]", b"bad") == "Vault state is invalid"
+    assert restore("", "[PASSWORD_1]", b"") == ("[PASSWORD_1]", "")
+    assert tokenized(["password=alpha", "bob@example.com"], state) == (texts, state)
 
 
 def verify_diff(host, core):
@@ -263,6 +300,29 @@ def verify_component(host):
     assert "dev@example.com" not in ok("sanitize-pii", text, 255, False)
     assert "dev@example.com" not in ok("sanitize-pii", text, 255, True)
     assert "secret-value" not in ok("sanitize-secrets", "password=secret-value", 255)
+
+    tokenized = ok("tokenize", ["password=Alpha1", "admin=alice@example.com"], b"", 255, 63)
+    assert tokenized.texts == ["password=[PASSWORD_1]", "admin=[EMAIL_1]"]
+    whole = ok("detokenize", "", "password=[PASSWORD_1] admin=[EMAIL_1]",
+               tokenized.state, 255, 63, "none")
+    assert whole.text == "password=Alpha1 admin=alice@example.com"
+    assert whole.carry == ""
+    first = ok("detokenize", "", "password=[PASS", tokenized.state, 255, 63, "none")
+    assert first.text == "password="
+    assert first.carry == "[PASS"
+    second = ok("detokenize", first.carry, "WORD_1] ok", tokenized.state, 255, 63, "none")
+    assert second.text == "Alpha1 ok"
+    assert second.carry == ""
+    escaped = ok("tokenize", ["password='a\"b'"], b"", 255, 63)
+    assert ok("detokenize", "", "[PASSWORD_1]", escaped.state, 255, 63, "json").text == "a\\\"b"
+    empty = ok("tokenize", ["plain"], b"", 0, 0)
+    assert empty.texts == ["plain"]
+    assert ok("detokenize", "", "[PASSWORD_1] plain", b"", 255, 63, "none").text == \
+        "[PASSWORD_1] plain"
+    host.error("tokenize", ["x"], b"SVT\x02", 255, 63)
+    host.error("detokenize", "", "[PASSWORD_1]", b"bad", 255, 63, "none")
+    recovered = ok("tokenize", ["password=Alpha1"], empty.state, 255, 63)
+    assert recovered.texts == ["password=[PASSWORD_1]"]
     invalid = [
         ("base64-decode", ["!bad"]),
         ("hex-decode", ["gg"]),
@@ -290,8 +350,9 @@ def main():
     verify_component(host)
     core = Core(engine, directory)
     verify_diff(host, core)
+    verify_core_tokenization(core)
     wit = (directory / "tools.wit").read_text()
-    assert wit.startswith("package strapd:tools@0.2.0;")
+    assert wit.startswith("package strapd:tools@0.3.0;")
     expected = set(re.findall(r"export ([\w-]+): func", wit))
     assert host.called == expected, (expected - host.called, host.called - expected)
     assert expected <= set(core.exports)

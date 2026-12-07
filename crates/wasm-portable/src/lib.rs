@@ -311,4 +311,48 @@ impl Guest for Tools {
     fn sanitize_secrets(input: String, categories: u8) -> String {
         sanitize::secrets(&input, sanitize::Categories::from_bits(categories)).into_owned()
     }
+
+    fn tokenize(
+        texts: Vec<String>,
+        state: Vec<u8>,
+        secrets: u8,
+        pii: u8,
+    ) -> Result<Tokenized, String> {
+        let mut vault = sanitize::Vault::from_bytes(&state)?;
+        let selection = selection(secrets, pii);
+        let texts = texts
+            .iter()
+            .map(|text| sanitize::tokenize(text, selection, &mut vault).into_owned())
+            .collect();
+        Ok(Tokenized {
+            texts,
+            state: vault.to_bytes(),
+        })
+    }
+
+    fn detokenize(
+        carry: String,
+        chunk: String,
+        state: Vec<u8>,
+        secrets: u8,
+        pii: u8,
+        escape: ValueEscape,
+    ) -> Result<Restored, String> {
+        let view = sanitize::VaultView::new(&state)?;
+        let escape = match escape {
+            ValueEscape::None => sanitize::Escape::None,
+            ValueEscape::Json => sanitize::Escape::Json,
+        };
+        let (text, carry) =
+            sanitize::detokenize_chunk(&carry, &chunk, &view, selection(secrets, pii), escape);
+        Ok(Restored { text, carry })
+    }
+}
+
+fn selection(secrets: u8, pii: u8) -> sanitize::Selection {
+    sanitize::Selection {
+        secrets: sanitize::Categories::from_bits(secrets),
+        // Six PII categories occupy the low bits; ignore any others.
+        pii: sanitize::pii::Categories::from_bits(pii & 0b0011_1111),
+    }
 }

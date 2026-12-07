@@ -1,6 +1,148 @@
 use serde_json::{Value, json};
 use strapd_core::string::diff;
-use strapd_wasm_portable::{CharacterType, DiffHunk, DiffLine, DiffLineKind, Guest, Tools};
+use strapd_wasm_portable::{
+    CharacterType, DiffHunk, DiffLine, DiffLineKind, Guest, Tools, ValueEscape,
+};
+
+#[test]
+fn tokenization_adapter_round_trips_across_calls_and_selections() {
+    let texts = vec![
+        "password=Alpha1".to_owned(),
+        "admin=alice@example.com".to_owned(),
+    ];
+    let first = Tools::tokenize(texts.clone(), Vec::new(), 255, 63).unwrap();
+    assert_eq!(first.texts, ["password=[PASSWORD_1]", "admin=[EMAIL_1]"]);
+
+    // The returned state carries assignments into later batches.
+    let second = Tools::tokenize(
+        vec!["host=10.20.30.40".to_owned()],
+        first.state.clone(),
+        255,
+        63,
+    )
+    .unwrap();
+    assert_eq!(second.texts, ["host=[IP_ADDRESS_1]"]);
+
+    // Restoring with a selection leaves unselected tokens as written.
+    let secrets_only = Tools::detokenize(
+        String::new(),
+        "password=[PASSWORD_1] admin=[EMAIL_1]".to_owned(),
+        second.state.clone(),
+        255,
+        0,
+        ValueEscape::None,
+    )
+    .unwrap();
+    assert_eq!(secrets_only.text, "password=Alpha1 admin=[EMAIL_1]");
+    assert!(secrets_only.carry.is_empty());
+
+    let restored = Tools::detokenize(
+        String::new(),
+        "password=[PASSWORD_1] admin=[EMAIL_1] host=[IP_ADDRESS_1]".to_owned(),
+        second.state,
+        255,
+        63,
+        ValueEscape::None,
+    )
+    .unwrap();
+    assert_eq!(
+        restored.text,
+        "password=Alpha1 admin=alice@example.com host=10.20.30.40"
+    );
+}
+
+#[test]
+fn detokenization_adapter_hands_back_a_partial_token() {
+    let tokenized =
+        Tools::tokenize(vec!["password=Alpha1".to_owned()], Vec::new(), 255, 63).unwrap();
+    let first = Tools::detokenize(
+        String::new(),
+        "password=[PASS".to_owned(),
+        tokenized.state.clone(),
+        255,
+        63,
+        ValueEscape::None,
+    )
+    .unwrap();
+    assert_eq!(first.text, "password=");
+    assert_eq!(first.carry, "[PASS");
+
+    let second = Tools::detokenize(
+        first.carry,
+        "WORD_1] ok".to_owned(),
+        tokenized.state,
+        255,
+        63,
+        ValueEscape::None,
+    )
+    .unwrap();
+    assert_eq!(second.text, "Alpha1 ok");
+    assert!(second.carry.is_empty());
+}
+
+#[test]
+fn tokenization_adapter_escapes_json_and_current_tokens_only() {
+    let tokenized =
+        Tools::tokenize(vec!["password='a\"b'".to_owned()], Vec::new(), 255, 63).unwrap();
+    assert_eq!(tokenized.texts, ["password='[PASSWORD_1]'"]);
+    let restored = Tools::detokenize(
+        String::new(),
+        "[PASSWORD_1] [PASSWORD_2]".to_owned(),
+        tokenized.state,
+        255,
+        63,
+        ValueEscape::Json,
+    )
+    .unwrap();
+    assert_eq!(restored.text, "a\\\"b [PASSWORD_2]");
+}
+
+#[test]
+fn tokenization_adapter_rejects_invalid_state_and_recovers() {
+    for state in [b"SVT\x02".to_vec(), vec![0xFF; 80]] {
+        assert_eq!(
+            Tools::tokenize(vec!["x".to_owned()], state.clone(), 255, 63).unwrap_err(),
+            "Vault state is invalid"
+        );
+        assert_eq!(
+            Tools::detokenize(
+                String::new(),
+                "[PASSWORD_1]".to_owned(),
+                state,
+                255,
+                63,
+                ValueEscape::None,
+            )
+            .unwrap_err(),
+            "Vault state is invalid"
+        );
+    }
+    let recovered =
+        Tools::tokenize(vec!["password=Alpha1".to_owned()], Vec::new(), 255, 63).unwrap();
+    assert_eq!(recovered.texts, ["password=[PASSWORD_1]"]);
+}
+
+#[test]
+fn empty_state_reads_as_an_empty_vault() {
+    let restored = Tools::detokenize(
+        String::new(),
+        "[PASSWORD_1] plain".to_owned(),
+        Vec::new(),
+        255,
+        63,
+        ValueEscape::None,
+    )
+    .unwrap();
+    assert_eq!(restored.text, "[PASSWORD_1] plain");
+    assert!(restored.carry.is_empty());
+
+    let tokenized = Tools::tokenize(vec!["plain".to_owned()], Vec::new(), 255, 63).unwrap();
+    assert_eq!(tokenized.texts, ["plain"]);
+    assert_eq!(
+        Tools::tokenize(vec![], Vec::new(), 255, 63).unwrap().texts,
+        [""; 0]
+    );
+}
 
 #[test]
 fn generation_rejects_invalid_counts_and_ranges() {

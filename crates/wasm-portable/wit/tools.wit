@@ -1,4 +1,4 @@
-package strapd:tools@0.2.0;
+package strapd:tools@0.3.0;
 
 /// Stateless developer tools. Calls on each instance must be serialized.
 world tools {
@@ -16,6 +16,9 @@ world tools {
     enum jwt-algorithm { hs256, hs384, hs512 }
     enum unit-category { bytes, time, length, temperature }
     enum character-type { lowercase, uppercase, digits, symbols }
+    enum value-escape { none, json }
+    record tokenized { texts: list<string>, state: list<u8> }
+    record restored { text: string, carry: string }
     record unit { canonical-name: string, aliases: list<string>, category: unit-category }
     enum diff-line-kind { context, removed, added }
     record diff-segment { text: string, emphasized: bool }
@@ -103,4 +106,11 @@ world tools {
     export detect-pii: func(input: string, categories: u8) -> list<detection>;
     export sanitize-pii: func(input: string, categories: u8, pseudonymize: bool) -> string;
     export sanitize-secrets: func(input: string, categories: u8) -> string;
+
+    /// Tokenize each text in order with one vault; returns the updated state.
+    export tokenize: func(texts: list<string>, state: list<u8>, secrets: u8, pii: u8)
+        -> result<tokenized, string>;
+    /// Restore one chunk; the host passes the returned carry to the next call.
+    export detokenize: func(carry: string, chunk: string, state: list<u8>, secrets: u8,
+        pii: u8, escape: value-escape) -> result<restored, string>;
 }

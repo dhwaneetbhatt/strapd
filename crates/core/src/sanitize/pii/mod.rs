@@ -37,7 +37,7 @@ pub enum Category {
 }
 
 impl Category {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::IpAddresses => "IP_ADDRESS",
             Self::Emails => "EMAIL",
@@ -48,7 +48,7 @@ impl Category {
         }
     }
 
-    fn placeholder(self) -> &'static str {
+    pub(super) fn placeholder(self) -> &'static str {
         match self {
             Self::IpAddresses => "[REDACTED_IP_ADDRESS]",
             Self::Emails => "[REDACTED_EMAIL]",
@@ -108,7 +108,8 @@ pub fn sanitize(input: &str, categories: Categories, mode: Mode) -> Cow<'_, str>
     let matches = resolved(input, categories, mode == Mode::Pseudonymize);
     let mut identities = HashMap::new();
     let mut counts = [0; 6];
-    spans::render(input, &matches, |identity, output| {
+    spans::render(input, &matches, |span, output| {
+        let identity = &span.value;
         if mode == Mode::Mask {
             output.push_str(identity.category.placeholder());
         } else {
@@ -121,6 +122,20 @@ pub fn sanitize(input: &str, categories: Categories, mode: Mode) -> Cow<'_, str>
             output.push_str(token);
         }
     })
+}
+
+/// Unresolved PII matches for tokenization; canonical identities are not built.
+pub(crate) fn hits(input: &str, categories: Categories) -> Vec<Span<Category>> {
+    if input.is_empty() || categories == Categories::NONE {
+        return Vec::new();
+    }
+    scanner::scan(input, categories, false)
+        .into_iter()
+        .map(|span| Span {
+            range: span.range,
+            value: span.value.category,
+        })
+        .collect()
 }
 
 fn resolved(input: &str, categories: Categories, pseudonymize: bool) -> Vec<Span<Identity<'_>>> {

@@ -194,6 +194,11 @@ fn token_byte(b: u8) -> bool {
 }
 
 fn marker(input: &str) -> Option<usize> {
+    if let crate::sanitize::tokenization::token::Scan::Complete(token) =
+        crate::sanitize::tokenization::token::scan(input.as_bytes())
+    {
+        return Some(token.len);
+    }
     let end = input.bytes().take(48).position(|b| b == b']')?;
     let token = &input[1..end];
     for category in [

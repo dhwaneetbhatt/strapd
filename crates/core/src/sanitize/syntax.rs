@@ -7,17 +7,18 @@ pub(super) struct Value {
 
 pub(super) fn placeholder(value: &str) -> bool {
     let value = value.trim_matches([' ', '\t', '\r', '\n', '"', '\'']);
-    matches!(
-        value,
-        "[REDACTED_API_KEY]"
-            | "[REDACTED_AUTH]"
-            | "[REDACTED_COOKIE]"
-            | "[REDACTED_DATABASE]"
-            | "[REDACTED_CRYPTO_KEY]"
-            | "[REDACTED_PASSWORD]"
-            | "[REDACTED_TOKEN]"
-            | "[REDACTED_SIGNED_URL]"
-    )
+    super::tokenization::token::is_token(value.as_bytes())
+        || matches!(
+            value,
+            "[REDACTED_API_KEY]"
+                | "[REDACTED_AUTH]"
+                | "[REDACTED_COOKIE]"
+                | "[REDACTED_DATABASE]"
+                | "[REDACTED_CRYPTO_KEY]"
+                | "[REDACTED_PASSWORD]"
+                | "[REDACTED_TOKEN]"
+                | "[REDACTED_SIGNED_URL]"
+        )
 }
 
 pub(super) fn name_byte(byte: u8) -> bool {
@@ -97,7 +98,13 @@ pub(super) fn value(bytes: &[u8], start: usize, context: ValueContext) -> Value 
             end: bytes.len(),
         };
     }
-    if bytes
+    if let super::tokenization::token::Scan::Complete(token) =
+        super::tokenization::token::scan(&bytes[start.min(bytes.len())..])
+    {
+        // A complete reversible token is a value on its own; consume its bracket
+        // so it is not re-read as a partial `[PASSWORD_1` value.
+        end = start + token.len;
+    } else if bytes
         .get(start..)
         .is_some_and(|rest| rest.starts_with(b"[REDACTED_"))
     {

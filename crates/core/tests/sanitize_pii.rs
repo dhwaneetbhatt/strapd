@@ -456,6 +456,24 @@ fn cards_require_supported_issuer_and_brand_length_unless_labelled() {
 }
 
 #[test]
+fn complete_reversible_tokens_are_skipped_as_markers() {
+    // A complete token from any category is an already-redacted value, so the
+    // PII detector must step over it and still find adjacent real identifiers.
+    assert!(detect("[PASSWORD_1]", Categories::ALL).is_empty());
+    assert!(detect("[AUTH_1] [SIGNED_URL_2] [DATABASE_3]", Categories::ALL).is_empty());
+
+    let input = "[API_KEY_7] alice@example.com [PASSWORD_1]";
+    let detected = detect(input, Categories::ALL);
+    assert_eq!(
+        detected.len(),
+        1,
+        "tokens leaked into detection: {detected:?}"
+    );
+    assert_eq!(detected[0].category, Category::Emails);
+    assert_eq!(&input[detected[0].range.clone()], "alice@example.com");
+}
+
+#[test]
 fn deterministic_numeric_false_positive_rates() {
     let mut state = 43u64;
     let mut cards = 0;
