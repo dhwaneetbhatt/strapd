@@ -9,14 +9,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### core
 
 - feat: add line diff with intra-line change emphasis and unified patch rendering, sub-millisecond on 10 MB inputs with localized changes
+- feat: tokenize secrets and PII into reversible tokens with a versioned vault that restores the original text byte-for-byte, including streamed text
 
 ### cli
 
 - feat: add `strapd text diff` with unified and side-by-side output, git colours and `--exit-code`
+- feat: add `strapd sanitize all` and `--tokenize` / `--detokenize` modes for `sanitize all`, `sanitize pii`, and `sanitize secrets`, with private vault files and streaming restoration
 
 ### wasm
 
 - feat: expose text diff from the browser module and the portable WIT package (`strapd:tools@0.2.0`)
+- feat: expose stateless `tokenize` and streaming `detokenize` in the portable WIT package (`strapd:tools@0.3.0`)
+
+### documentation
+
+- docs: document reversible redaction, vault handling, streaming and gateway integration
 
 ### webapp
 

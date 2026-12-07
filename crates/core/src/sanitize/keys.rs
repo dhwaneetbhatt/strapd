@@ -247,7 +247,7 @@ fn redact_members(matches: &mut Matches<'_>, container: &Container) {
         if member.quoted {
             matches.add(member.range.clone(), Category::CryptoKeys);
         } else {
-            matches.replace(member.range.clone(), "\"[REDACTED_CRYPTO_KEY]\"");
+            matches.add_quoted(member.range.clone(), Category::CryptoKeys);
         }
     }
 }

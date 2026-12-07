@@ -11,6 +11,11 @@ pub mod pii;
 mod providers;
 mod spans;
 mod syntax;
+pub mod tokenization;
+
+pub use tokenization::{
+    Escape, Restorer, Selection, Vault, VaultView, detokenize, detokenize_chunk, tokenize,
+};
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -72,19 +77,50 @@ impl Categories {
     }
 }
 
-type Replacement = spans::Span<&'static str>;
+/// A secret match. `quoted` marks an unquoted JSON member whose mask adds quotes.
+#[derive(Clone, Copy)]
+pub(crate) struct Hit {
+    pub category: Category,
+    pub quoted: bool,
+}
+
+impl Hit {
+    fn mask(self) -> &'static str {
+        if self.quoted {
+            "\"[REDACTED_CRYPTO_KEY]\""
+        } else {
+            self.category.placeholder()
+        }
+    }
+}
 
 struct Matches<'a> {
     input: &'a str,
-    replacements: Vec<Replacement>,
+    hits: Vec<spans::Span<Hit>>,
 }
 
 impl<'a> Matches<'a> {
     fn add(&mut self, range: Range<usize>, category: Category) {
-        self.replace(range, category.placeholder());
+        self.push(
+            range,
+            Hit {
+                category,
+                quoted: false,
+            },
+        );
     }
 
-    fn replace(&mut self, range: Range<usize>, text: &'static str) {
+    fn add_quoted(&mut self, range: Range<usize>, category: Category) {
+        self.push(
+            range,
+            Hit {
+                category,
+                quoted: true,
+            },
+        );
+    }
+
+    fn push(&mut self, range: Range<usize>, hit: Hit) {
         if range.is_empty()
             || self
                 .input
@@ -93,12 +129,14 @@ impl<'a> Matches<'a> {
         {
             return;
         }
-        self.replacements.push(Replacement { range, value: text });
+        self.hits.push(spans::Span { range, value: hit });
     }
 
     fn render(self) -> Cow<'a, str> {
-        let resolved = spans::resolve(self.replacements, |a, b| a.cmp(b));
-        spans::render(self.input, &resolved, |text, output| output.push_str(text))
+        let resolved = spans::resolve(self.hits, |a, b| a.mask().cmp(b.mask()));
+        spans::render(self.input, &resolved, |span, output| {
+            output.push_str(span.value.mask())
+        })
     }
 }
 
@@ -108,9 +146,77 @@ pub fn secrets(input: &str, categories: Categories) -> Cow<'_, str> {
     if input.is_empty() || categories == Categories::NONE {
         return Cow::Borrowed(input);
     }
+    scan(input, categories).render()
+}
+
+/// Mask all recognized secrets and PII against the original text.
+pub fn all(input: &str) -> Cow<'_, str> {
+    let resolved = combined_hits(input, Selection::ALL, |a, b| match (a, b) {
+        (CombinedHit::Secret(a), CombinedHit::Secret(b)) => a.mask().cmp(b.mask()),
+        _ => a.kind().cmp(&b.kind()),
+    });
+    spans::render(input, &resolved, |span, output| {
+        let mask = match span.value {
+            CombinedHit::Secret(hit) => hit.mask(),
+            CombinedHit::Pii(category) => category.placeholder(),
+        };
+        output.push_str(mask);
+    })
+}
+
+enum CombinedHit {
+    Secret(Hit),
+    Pii(pii::Category),
+}
+
+impl CombinedHit {
+    fn kind(&self) -> u8 {
+        match self {
+            Self::Secret(hit) => tokenization::token::secret_kind(hit.category),
+            Self::Pii(category) => tokenization::token::pii_kind(*category),
+        }
+    }
+}
+
+fn combined_hits(
+    input: &str,
+    selection: Selection,
+    tie: impl Fn(&CombinedHit, &CombinedHit) -> std::cmp::Ordering,
+) -> Vec<spans::Span<CombinedHit>> {
+    let mut found: Vec<_> = hits(input, selection.secrets)
+        .into_iter()
+        .map(|hit| spans::Span {
+            range: hit.range,
+            value: CombinedHit::Secret(hit.value),
+        })
+        .collect();
+    found.extend(
+        pii::hits(input, selection.pii)
+            .into_iter()
+            .map(|hit| spans::Span {
+                range: hit.range,
+                value: CombinedHit::Pii(hit.value),
+            }),
+    );
+    spans::resolve_with(found, tie, |kind, overlapping| {
+        if matches!(kind, CombinedHit::Pii(_)) && matches!(overlapping, CombinedHit::Secret(_)) {
+            *kind = overlapping;
+        }
+    })
+}
+
+/// Unresolved secret matches, shared by masking and tokenization.
+pub(crate) fn hits(input: &str, categories: Categories) -> Vec<spans::Span<Hit>> {
+    if input.is_empty() || categories == Categories::NONE {
+        return Vec::new();
+    }
+    scan(input, categories).hits
+}
+
+fn scan(input: &str, categories: Categories) -> Matches<'_> {
     let mut matches = Matches {
         input,
-        replacements: Vec::new(),
+        hits: Vec::new(),
     };
     let field_categories =
         Categories::ALL.bits() & !(Category::Databases as u8 | Category::SignedUrls as u8);
@@ -129,5 +235,5 @@ pub fn secrets(input: &str, categories: Categories) -> Cow<'_, str> {
     if categories.contains(Category::CryptoKeys) {
         keys::scan(&mut matches);
     }
-    matches.render()
+    matches
 }

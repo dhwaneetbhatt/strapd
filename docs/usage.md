@@ -152,6 +152,8 @@ strapd sanitize pii --emails 'Contact: dev@example.com'
 
 PII categories are IP addresses, emails, phone numbers, payment cards, Aadhaar, and PAN. Use `-p` to give repeated values the same numbered placeholder within one run. Numbering starts over on the next run.
 
+Use `sanitize all` to run every supported sanitization check, including both secrets and PII.
+
 Detection uses local rules. It can miss identifiers or hide ordinary text; it does not check whether a phone number, card, or government ID exists. Names and Unicode email addresses are not detected.
 
 <details>
@@ -176,6 +178,66 @@ Unlabelled cards require Luhn **and** one of these prefix/length combinations. T
 Partially masked Aadhaar values stay as they are. When assigning numbered placeholders, email domains ignore letter case, but the part before `@` must match exactly.
 
 </details>
+
+### Reversible redaction
+
+Add `--tokenize` to `sanitize pii`, `sanitize secrets`, or `sanitize all` to replace detected values with tokens such as `[PASSWORD_1]` and store the originals in a vault file. Use `--detokenize` with the scope you want to restore. Without either mode flag, these commands apply one-way sanitization.
+
+```bash
+strapd sanitize all --tokenize --vault app.vault < application.properties > safe.properties
+strapd sanitize all --detokenize --vault app.vault < answer.txt
+```
+
+`pii` and `secrets` accept their usual category flags in both modes. With no category flags (or with `--all`), they select every category in their scope. `sanitize all` always selects every supported check. `--tokenize` reads the whole input, starts from an empty vault when the file does not exist, and saves the updated vault before printing any tokens.
+
+```bash
+strapd sanitize secrets --tokenize --passwords --vault app.vault < application.log
+strapd sanitize pii --tokenize --emails --vault app.vault 'Contact: dev@example.com'
+```
+
+The restore scope can be narrower than the tokenize scope. Unselected tokens are printed as written:
+
+```bash
+strapd sanitize pii --detokenize --emails --vault app.vault 'Contact: [EMAIL_1]; password=[PASSWORD_1]'
+```
+
+Output is byte-exact and does not append a newline, so a file survives a round trip:
+
+```bash
+strapd sanitize all --detokenize --vault app.vault < safe.properties > restored.properties
+cmp application.properties restored.properties
+```
+
+`--detokenize` streams stdin: it writes and flushes restored text after each read instead of waiting for the whole input. A token split across two writes is held until it is complete, so text before the token appears immediately. Input that is not valid UTF-8 is rejected with `Input is not valid UTF-8`.
+
+#### Vault files
+
+The vault is a binary file containing the values behind each token. `--tokenize` writes it atomically. On Unix it uses owner-only permissions (`0600`), and both modes refuse to read a vault accessible to other users and ask you to run `chmod 600 <PATH>`. Keep the vault in a directory you control. `--detokenize` requires an existing vault and reports `Vault file not found: <PATH>` otherwise. If two processes write the same vault, the last writer wins.
+
+On Windows, the CLI creates the vault with an owner-only ACL that does not inherit permissions from the parent directory. It refuses existing vaults with shared permissions or permissions it cannot verify. Use a filesystem that supports Windows ACLs.
+
+If tokenization reports `Vault capacity exceeded`, the existing vault is unchanged and the command emits no tokenized output.
+
+The vault holds the original values in plain text. Treat it as a secret: keep it out of source control, backups you do not control, and shared machines. Anyone who has the vault can restore its tokens. Always use the vault that produced the tokens: another vault may map the same token to a different value. Tokens reveal the category and which values repeat.
+
+#### Security notes
+
+Tokenization protects text in transit, not the vault. Consider:
+
+- Give each tenant, project, or conversation its own vault and route restores to that same vault.
+- Restore values only where they are safe to place. A model can reuse a token anywhere, for example in a command or URL, so restore secrets into file writes rather than into commands, links, or headers you did not choose.
+- Review the restored text before executing or sending it. Restoration only replaces complete tokens that exist in the vault; anything else is passed through as written.
+- Detection uses local rules and can miss values or hide ordinary text. Masking with `sanitize secrets` and `sanitize pii` is irreversible; tokenization is only as complete as detection.
+
+#### Gateway integration
+
+When a gateway or proxy sits between a client and a model:
+
+1. Decode the request and batch its text fields in one `tokenize` call. Use one vault per conversation or tenant, and pass its updated state to later calls. Keep that state under the gateway's control: the vault format is not authenticated.
+2. Restore each streamed response chunk with `detokenize`, passing the returned carry to the next call and appending the final carry at end of stream. Keep one carry per content block.
+3. Use `--escape json` (or `escape: json` in WIT) when restoring into a JSON string, so quotes and newlines are escaped. Text outside tokens is never escaped.
+4. A chunk with no `[` and an empty carry returns unchanged, so hosts can skip the call. A token is at most 25 bytes; hold back only an incomplete token prefix.
+5. If state is lost, tokenize the same ordered history again from an empty vault; the tokens and state are deterministic.
 
 ## Time, calculation, units, and clipboard
 
@@ -257,7 +319,7 @@ For example, `3` selects IP addresses and emails. Use `63` for all PII categorie
 
 ## Portable WASM library
 
-Use the portable WASM library to call strapd tools from your own application without JavaScript. It includes the same tools as the browser package, such as encoding, hashing, JSON sampling, and PII sanitization.
+Use the portable WASM library to call strapd tools from your own application without JavaScript. It includes encoding, hashing, JSON sampling, PII sanitization, and reversible tokenization.
 
 ### Build the library
 
@@ -315,12 +377,14 @@ finally:
 # Contact: [REDACTED_EMAIL]
 ```
 
-For other languages, generate bindings from `tools.wit` for world `tools`. The package name is `strapd:tools@0.2.0`. Choose a generator that supports your runtime and the types used in the [function reference](../crates/wasm-portable/wit/tools.wit).
+For other languages, generate bindings from `tools.wit` for world `tools`. The package name is `strapd:tools@0.3.0`. Choose a generator that supports your runtime and the types used in the [function reference](../crates/wasm-portable/wit/tools.wit).
 
 ### Inputs and results
 
 - Base64 and hex use byte arrays, so decoding preserves binary data. For example, `base64-decode("/w==")` returns the byte `255`.
 - `detect-pii` returns `{category, start, end}` records. Offsets count UTF-8 bytes; use the [PII category bits above](#rust-and-browser-wasm-detection). Secret sanitization has its own category mask.
+- `tokenize` takes a list of texts, the previous state, and the secret and PII category masks. It returns the tokenized texts and the updated state. Pass the updated state to later calls to keep token assignments. Empty state means an empty vault; invalid state returns an error. Batching texts amortizes the cost of loading state.
+- `detokenize` takes a carry, one chunk, the state, both category masks, and an escape mode (`none` or `json`). It returns the restored text and the next carry. Pass the carry to the next call and append the final carry at end of stream. Token lookup reads only the relevant vault entry; copying the state across the WASM boundary still costs more for larger vaults.
 - `json-sample` returns the shortened JSON plus counts of removed and skipped items. Its seed is a 64-bit unsigned integer.
 - `text-diff` returns hunks of lines. Each line has a kind (`context`, `removed`, or `added`), its line numbers, and segments marking the changed words. Only the changed parts and their context are returned, so the result stays small for large inputs. `text-diff-unified` returns the same diff as patch text. A context value larger than either text shows the whole text.
 - Functions that can fail return either a result or an error message. For example, invalid Base64 returns an error rather than an empty byte array.

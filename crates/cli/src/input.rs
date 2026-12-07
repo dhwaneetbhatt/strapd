@@ -23,6 +23,12 @@ pub fn piped_text() -> Result<Option<String>, String> {
     piped_text_from(stdin.lock(), stdin.is_terminal())
 }
 
+/// Refuse a terminal with no piped input, using the same wording as
+/// `required_text`, for commands that stream stdin instead of reading it all.
+pub fn require_piped_input(name: &str) -> Result<(), String> {
+    ensure_piped_input(name, io::stdin().is_terminal())
+}
+
 #[allow(
     clippy::ptr_arg,
     reason = "Cow ownership records whether input came from stdin"

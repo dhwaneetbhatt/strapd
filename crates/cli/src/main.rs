@@ -16,8 +16,29 @@ fn main() -> ExitCode {
     let cli = Cli::try_parse().unwrap_or_else(|error| {
         if error.use_stderr() {
             let mut args = env::args_os().skip(1);
-            if args
-                .next()
+            let command = args.next();
+            if command
+                .as_deref()
+                .is_some_and(|arg| matches!(arg.to_str(), Some("sanitize" | "redact")))
+            {
+                if let Some(scope) = args.next()
+                    && let Some(scope @ ("all" | "pii" | "secrets" | "redact")) = scope.to_str()
+                {
+                    if matches!(
+                        error.kind(),
+                        clap::error::ErrorKind::ArgumentConflict
+                            | clap::error::ErrorKind::MissingRequiredArgument
+                    ) {
+                        error.exit();
+                    }
+                    eprintln!("Error: Invalid argument. Run strapd sanitize {scope} --help.");
+                } else {
+                    eprintln!("Error: Expected all, pii, or secrets. Run strapd sanitize --help.");
+                }
+                process::exit(2);
+            }
+            if command
+                .as_deref()
                 .is_some_and(|arg| matches!(arg.to_str(), Some("text" | "string" | "str")))
                 && args.next().is_some_and(|arg| arg == "diff")
             {
@@ -41,6 +62,15 @@ fn main() -> ExitCode {
                 Err(error) => {
                     eprintln!("Error: {error}");
                     ExitCode::from(if exit_code { 2 } else { 1 })
+                }
+            };
+        }
+        Commands::Sanitize { ref operation } if let Some(args) = operation.reversible() => {
+            return match sanitize_handler::write_reversible(&args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("Error: {error}");
+                    ExitCode::FAILURE
                 }
             };
         }

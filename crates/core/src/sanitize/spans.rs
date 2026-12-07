@@ -1,13 +1,21 @@
-use std::{borrow::Cow, ops::Range};
+use std::{borrow::Cow, convert::Infallible, ops::Range};
 
-pub(super) struct Span<T> {
+pub(crate) struct Span<T> {
     pub range: Range<usize>,
     pub value: T,
 }
 
-pub(super) fn resolve<T>(
+pub(crate) fn resolve<T>(
+    spans: Vec<Span<T>>,
+    tie: impl Fn(&T, &T) -> std::cmp::Ordering,
+) -> Vec<Span<T>> {
+    resolve_with(spans, tie, |_, _| {})
+}
+
+pub(crate) fn resolve_with<T>(
     mut spans: Vec<Span<T>>,
     tie: impl Fn(&T, &T) -> std::cmp::Ordering,
+    merge: impl Fn(&mut T, T),
 ) -> Vec<Span<T>> {
     if spans
         .windows(2)
@@ -28,6 +36,7 @@ pub(super) fn resolve<T>(
             && span.range.start < previous.range.end
         {
             previous.range.end = previous.range.end.max(span.range.end);
+            merge(&mut previous.value, span.value);
             continue;
         }
         resolved.push(span);
@@ -35,21 +44,33 @@ pub(super) fn resolve<T>(
     resolved
 }
 
-pub(super) fn render<'a, 's, T>(
+pub(crate) fn render<'a, 's, T>(
     input: &'a str,
     spans: &'s [Span<T>],
-    mut replacement: impl FnMut(&'s T, &mut String),
+    mut replacement: impl FnMut(&'s Span<T>, &mut String),
 ) -> Cow<'a, str> {
+    try_render(input, spans, |span, output| {
+        replacement(span, output);
+        Ok::<_, Infallible>(())
+    })
+    .unwrap_or_else(|never| match never {})
+}
+
+pub(crate) fn try_render<'a, 's, T, E>(
+    input: &'a str,
+    spans: &'s [Span<T>],
+    mut replacement: impl FnMut(&'s Span<T>, &mut String) -> Result<(), E>,
+) -> Result<Cow<'a, str>, E> {
     if spans.is_empty() {
-        return Cow::Borrowed(input);
+        return Ok(Cow::Borrowed(input));
     }
     let mut output = String::with_capacity(input.len());
     let mut cursor = 0;
     for span in spans {
         output.push_str(&input[cursor..span.range.start]);
-        replacement(&span.value, &mut output);
+        replacement(span, &mut output)?;
         cursor = span.range.end;
     }
     output.push_str(&input[cursor..]);
-    Cow::Owned(output)
+    Ok(Cow::Owned(output))
 }

@@ -37,3 +37,7 @@ proptest = "1.10"
 [[bench]]
 name = "text_diff"
 harness = false
+
+[[bench]]
+name = "tokenization"
+harness = false

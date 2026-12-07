@@ -609,6 +609,14 @@ fn libpq_unquoted_password_consumes_semicolon_and_ampersand() {
 }
 
 #[test]
+fn combined_mask_preserves_secret_labels_on_exact_span_ties() {
+    let input =
+        "https://s3.example/object?X-Amz-Signature=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc";
+    let expected = "https://s3.example/object?X-Amz-Signature=[REDACTED_SIGNED_URL]";
+    assert_eq!(strapd_core::sanitize::all(input), expected);
+}
+
+#[test]
 fn signed_url_fragment_is_preserved_after_signature_redaction() {
     let input = "https://s3.example/object?X-Amz-Signature=abc&expires=30#section-1";
     let expected =
@@ -715,6 +723,42 @@ fn two_independent_quoted_database_strings_on_one_line_are_both_redacted() {
         sanitize::secrets(input, Categories::only(Category::Databases)),
         expected
     );
+}
+
+#[test]
+fn reversible_tokens_are_treated_as_redacted_field_values() {
+    // The value grammar must consume a complete token including its closing
+    // bracket so the labelled field is seen as already redacted.
+    for input in [
+        "password=[PASSWORD_1]",
+        "password=[PASSWORD_1]\r\n",
+        "api_key=[API_KEY_4294967295]",
+        "appSecret=[TOKEN_2]",
+        "db.password=[DATABASE_7]",
+    ] {
+        assert_eq!(sanitize::secrets(input, Categories::ALL), input);
+    }
+}
+
+#[test]
+fn partial_or_case_changed_tokens_are_still_masked_as_secret_values() {
+    // `[PASSWORD_0]`, `[password_1]` and a bare prefix are not complete tokens,
+    // so a labelled field holding one is redacted like any other value instead
+    // of being treated as an already-redacted placeholder.
+    for input in [
+        "password=[PASSWORD_0]",
+        "password=[PASSWORD_01]",
+        "password=[password_1]",
+        "password=[PASSWORD_1",
+        "password=[PASSWORD_]",
+    ] {
+        let output = sanitize::secrets(input, Categories::only(Category::Passwords));
+        assert_ne!(output, input, "partial token was not masked: {input:?}");
+        assert!(
+            output.starts_with(&format!("password={PASSWORD}")),
+            "unexpected masking of {input:?}: {output:?}"
+        );
+    }
 }
 
 #[test]

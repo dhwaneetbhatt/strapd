@@ -1400,6 +1400,7 @@ dependencies = [
  "serde_json",
  "strapd-core",
  "unicode-width",
+ "windows-sys",
 ]
 
 [[package]]
