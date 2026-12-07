@@ -472,6 +472,53 @@ fn help_lists_modes_and_only_the_scoped_category_flags() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_vault_does_not_inherit_shared_acl_and_refuses_explicit_grants() {
+    fn grant_read(path: &std::path::Path, grant: &str) {
+        let result = Command::new("icacls")
+            .arg(path)
+            .args(["/grant", grant])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "icacls failed: {} {}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
+    let dir = directory("windows-vault-acl");
+    grant_read(&dir, "*S-1-1-0:(OI)(CI)R");
+    let vault = vault(&dir);
+    let tokenize = ["sanitize", "all", "--tokenize", "--vault", &vault];
+    let restore = ["sanitize", "all", "--detokenize", "--vault", &vault];
+    assert_success(
+        &strapd(&tokenize, Some(b"password=alpha")),
+        b"password=[PASSWORD_1]",
+    );
+    assert_success(
+        &strapd(&tokenize, Some(b"password=beta")),
+        b"password=[PASSWORD_2]",
+    );
+    assert_success(
+        &strapd(&restore, Some(b"password=[PASSWORD_1]")),
+        b"password=alpha",
+    );
+
+    grant_read(std::path::Path::new(&vault), "*S-1-1-0:R");
+    let state = fs::read(&vault).unwrap();
+    let refused = strapd(&tokenize, Some(b"password=gamma"));
+    assert_failure_contains(&refused, "Vault file is not owner-only");
+    assert!(refused.output.stdout.is_empty());
+    let refused = strapd(&restore, Some(b"password=[PASSWORD_1]"));
+    assert_failure_contains(&refused, "Vault file is not owner-only");
+    assert!(refused.output.stdout.is_empty());
+    assert_eq!(fs::read(&vault).unwrap(), state);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn all_masks_both_scopes_without_a_mode_flag() {
     assert_success(

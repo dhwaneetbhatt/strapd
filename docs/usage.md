@@ -214,6 +214,8 @@ cmp application.properties restored.properties
 
 The vault is a binary file containing the values behind each token. `--tokenize` writes it atomically. On Unix it uses owner-only permissions (`0600`), and both modes refuse to read a vault accessible to other users and ask you to run `chmod 600 <PATH>`. Keep the vault in a directory you control. `--detokenize` requires an existing vault and reports `Vault file not found: <PATH>` otherwise. If two processes write the same vault, the last writer wins.
 
+On Windows, the CLI creates the vault with an owner-only ACL that does not inherit permissions from the parent directory. It refuses existing vaults with shared permissions or permissions it cannot verify. Use a filesystem that supports Windows ACLs.
+
 The vault holds the original values in plain text. Treat it as a secret: keep it out of source control, backups you do not control, and shared machines. Anyone who has the vault can restore its tokens. Always use the vault that produced the tokens: another vault may map the same token to a different value. Tokens reveal the category and which values repeat.
 
 #### Security notes
