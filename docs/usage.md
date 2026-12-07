@@ -216,6 +216,8 @@ The vault is a binary file containing the values behind each token. `--tokenize`
 
 On Windows, the CLI creates the vault with an owner-only ACL that does not inherit permissions from the parent directory. It refuses existing vaults with shared permissions or permissions it cannot verify. Use a filesystem that supports Windows ACLs.
 
+If tokenization reports `Vault capacity exceeded`, the existing vault is unchanged and the command emits no tokenized output.
+
 The vault holds the original values in plain text. Treat it as a secret: keep it out of source control, backups you do not control, and shared machines. Anyone who has the vault can restore its tokens. Always use the vault that produced the tokens: another vault may map the same token to a different value. Tokens reveal the category and which values repeat.
 
 #### Security notes

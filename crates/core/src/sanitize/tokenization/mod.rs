@@ -12,7 +12,7 @@ pub use vault::Vault;
 use super::{Categories, combined_hits, pii, spans};
 use memchr::memchr_iter;
 use std::borrow::Cow;
-use token::Scan;
+use token::{Scan, Token};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Selection {
@@ -36,24 +36,51 @@ impl Selection {
 
 /// Replace selected secrets and PII with vault tokens. Values already in the
 /// vault keep their token; literal tokens in the input are never reissued.
-pub fn tokenize<'a>(input: &'a str, selection: Selection, vault: &mut Vault) -> Cow<'a, str> {
-    reserve_literals(input, vault);
+/// If the vault reaches its capacity, return an error and leave it unchanged.
+pub fn tokenize<'a>(
+    input: &'a str,
+    selection: Selection,
+    vault: &mut Vault,
+) -> Result<Cow<'a, str>, String> {
+    let checkpoint = vault.checkpoint();
+    let mut reservations = Vec::new();
+    let result = reserve_literals(input, vault, &mut reservations)
+        .and_then(|()| tokenize_matches(input, selection, vault));
+    if result.is_err() {
+        vault.rollback(checkpoint, &reservations);
+    }
+    result
+}
+
+fn tokenize_matches<'a>(
+    input: &'a str,
+    selection: Selection,
+    vault: &mut Vault,
+) -> Result<Cow<'a, str>, String> {
     let resolved = combined_hits(input, selection, |a, b| a.kind().cmp(&b.kind()));
-    spans::render(input, &resolved, |span, output| {
+    spans::try_render(input, &resolved, |span, output| {
         let kind = span.value.kind();
         token::write(
             kind,
-            vault.ordinal(kind, &input[span.range.clone()]),
+            vault.ordinal(kind, &input[span.range.clone()])?,
             output,
         );
+        Ok(())
     })
 }
 
-fn reserve_literals(input: &str, vault: &mut Vault) {
+fn reserve_literals(
+    input: &str,
+    vault: &mut Vault,
+    reservations: &mut Vec<Token>,
+) -> Result<(), String> {
     let bytes = input.as_bytes();
     for at in memchr_iter(b'[', bytes) {
-        if let Scan::Complete(token) = token::scan(&bytes[at..]) {
-            vault.reserve(token);
+        if let Scan::Complete(token) = token::scan(&bytes[at..])
+            && vault.reserve(token)?
+        {
+            reservations.push(token);
         }
     }
+    Ok(())
 }

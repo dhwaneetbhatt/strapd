@@ -47,8 +47,8 @@ fn fixture(parts: &[&str], size: usize, unique: bool) -> String {
 
 fn vault_for(text: &str) -> (Vault, Vec<u8>) {
     let mut vault = Vault::default();
-    tokenize(text, Selection::ALL, &mut vault);
-    let bytes = vault.to_bytes();
+    tokenize(text, Selection::ALL, &mut vault).unwrap();
+    let bytes = vault.to_bytes().unwrap();
     (vault, bytes)
 }
 
@@ -77,7 +77,9 @@ fn masking(c: &mut Criterion) {
                 |b| {
                     b.iter(|| {
                         let mut vault = Vault::default();
-                        tokenize(black_box(&text), Selection::ALL, &mut vault).len()
+                        tokenize(black_box(&text), Selection::ALL, &mut vault)
+                            .unwrap()
+                            .len()
                     });
                 },
             );
@@ -85,7 +87,11 @@ fn masking(c: &mut Criterion) {
             group.bench_function(
                 BenchmarkId::new("tokenize-warm", format!("{name}/{size}")),
                 |b| {
-                    b.iter(|| tokenize(black_box(&text), Selection::ALL, &mut warm).len());
+                    b.iter(|| {
+                        tokenize(black_box(&text), Selection::ALL, &mut warm)
+                            .unwrap()
+                            .len()
+                    });
                 },
             );
         }
@@ -106,7 +112,9 @@ fn restoration(c: &mut Criterion) {
             ("mixed-unique", fixture(MIXED, size, true)),
         ] {
             let (vault, bytes) = vault_for(&text);
-            let tokenized = tokenize(&text, Selection::ALL, &mut vault.clone()).into_owned();
+            let tokenized = tokenize(&text, Selection::ALL, &mut vault.clone())
+                .unwrap()
+                .into_owned();
             let view = VaultView::new(&bytes).unwrap();
             group.throughput(Throughput::Bytes(tokenized.len() as u64));
             group.bench_function(BenchmarkId::new("whole", format!("{name}/{size}")), |b| {
@@ -154,9 +162,11 @@ fn deltas(c: &mut Criterion) {
         .warm_up_time(Duration::from_secs(1))
         .measurement_time(Duration::from_secs(2));
     let mut vault = Vault::default();
-    let stream = tokenize(&fixture(MIXED, 64 << 10, true), Selection::ALL, &mut vault).into_owned()
+    let stream = tokenize(&fixture(MIXED, 64 << 10, true), Selection::ALL, &mut vault)
+        .unwrap()
+        .into_owned()
         + &fixture(&[MARKDOWN], 16 << 10, false);
-    let bytes = vault.to_bytes();
+    let bytes = vault.to_bytes().unwrap();
     let view = VaultView::new(&bytes).unwrap();
     for delta in [4usize, 16, 64] {
         let pieces: Vec<&str> = {
@@ -204,11 +214,12 @@ fn state(c: &mut Criterion) {
                 Vault::from_bytes(black_box(&bytes))
                     .unwrap()
                     .to_bytes()
+                    .unwrap()
                     .len()
             });
         });
         group.bench_function(BenchmarkId::new("to-bytes", entries), |b| {
-            b.iter(|| vault.to_bytes().len());
+            b.iter(|| vault.to_bytes().unwrap().len());
         });
         group.bench_function(BenchmarkId::new("view-token-chunk", entries), |b| {
             b.iter(|| {

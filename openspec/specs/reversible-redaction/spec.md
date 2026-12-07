@@ -105,6 +105,13 @@ Vault state SHALL be exchanged as opaque versioned bytes.
 - **WHEN** arbitrary or truncated bytes are supplied as vault state
 - **THEN** tokenization reports `Vault state is invalid`, restoration either reports the same error or leaves tokens unchanged, and subsequent valid calls succeed
 
+### Requirement: Vault capacity errors are recoverable
+If a vault would exceed the supported encoding limits, tokenization or serialization SHALL return `Vault capacity exceeded` without including input values. Failed tokenization SHALL leave the caller's vault unchanged. The CLI SHALL leave its vault file unchanged and emit no tokenized output on such an error.
+
+#### Scenario: Tokenization exceeds the vault capacity
+- **WHEN** appending values would exceed the maximum representable vault size
+- **THEN** the operation returns a capacity error and the previous assignments remain usable
+
 ### Requirement: CLI tokenizes and detokenizes with a private vault file
 The CLI SHALL provide `strapd sanitize <pii|secrets|all> [TEXT] --tokenize --vault <PATH>` and `strapd sanitize <pii|secrets|all> [TEXT] --detokenize --vault <PATH> [--escape none|json]`. The mode flags SHALL be mutually exclusive. Without a mode flag, each scope SHALL apply its existing one-way sanitization, or both one-way sanitizers for `all`.
 

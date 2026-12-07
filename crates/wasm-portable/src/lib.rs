@@ -322,11 +322,13 @@ impl Guest for Tools {
         let selection = selection(secrets, pii);
         let texts = texts
             .iter()
-            .map(|text| sanitize::tokenize(text, selection, &mut vault).into_owned())
-            .collect();
+            .map(|text| {
+                sanitize::tokenize(text, selection, &mut vault).map(std::borrow::Cow::into_owned)
+            })
+            .collect::<Result<_, _>>()?;
         Ok(Tokenized {
             texts,
-            state: vault.to_bytes(),
+            state: vault.to_bytes()?,
         })
     }
 

@@ -178,8 +178,8 @@ proptest! {
     #[test]
     fn p1_round_trip_with_fresh_vault(x in text(), selection in selection()) {
         let mut vault = Vault::default();
-        let redacted = tokenize(&x, selection, &mut vault).into_owned();
-        let bytes = vault.to_bytes();
+        let redacted = tokenize(&x, selection, &mut vault).unwrap().into_owned();
+        let bytes = vault.to_bytes().unwrap();
         let view = VaultView::new(&bytes).unwrap();
         let restored = detokenize(&redacted, &view, Selection::ALL, Escape::None);
         prop_assert_eq!(restored.as_ref(), x.as_str());
@@ -190,15 +190,15 @@ proptest! {
     fn p2_round_trip_with_prior_vault(history in prop::collection::vec(text(), 1..4), x in text()) {
         let mut vault = Vault::default();
         for turn in &history {
-            tokenize(turn, Selection::ALL, &mut vault);
+            tokenize(turn, Selection::ALL, &mut vault).unwrap();
         }
         {
-            let bytes = vault.to_bytes();
+            let bytes = vault.to_bytes().unwrap();
             let view = VaultView::new(&bytes).unwrap();
             prop_assume!(detokenize(&x, &view, Selection::ALL, Escape::None).as_ref() == x.as_str());
         }
-        let redacted = tokenize(&x, Selection::ALL, &mut vault).into_owned();
-        let bytes = vault.to_bytes();
+        let redacted = tokenize(&x, Selection::ALL, &mut vault).unwrap().into_owned();
+        let bytes = vault.to_bytes().unwrap();
         let view = VaultView::new(&bytes).unwrap();
         let restored = detokenize(&redacted, &view, Selection::ALL, Escape::None);
         prop_assert_eq!(restored.as_ref(), x.as_str());
@@ -213,8 +213,8 @@ proptest! {
         json in any::<bool>(),
     ) {
         let mut vault = Vault::default();
-        let redacted = tokenize(&x, Selection::ALL, &mut vault).into_owned();
-        let bytes = vault.to_bytes();
+        let redacted = tokenize(&x, Selection::ALL, &mut vault).unwrap().into_owned();
+        let bytes = vault.to_bytes().unwrap();
         let view = VaultView::new(&bytes).unwrap();
         let escape = if json { Escape::Json } else { Escape::None };
         let whole = detokenize(&redacted, &view, restore, escape).into_owned();
@@ -226,8 +226,8 @@ proptest! {
     #[test]
     fn p4_byte_streaming_matches_whole_on_arbitrary_text(x in text()) {
         let mut vault = Vault::default();
-        tokenize(&x, Selection::ALL, &mut vault);
-        let bytes = vault.to_bytes();
+        tokenize(&x, Selection::ALL, &mut vault).unwrap();
+        let bytes = vault.to_bytes().unwrap();
         let view = VaultView::new(&bytes).unwrap();
         let cuts: Vec<usize> = (0..=x.len()).collect();
         let whole = detokenize(&x, &view, Selection::ALL, Escape::None).into_owned();
@@ -238,8 +238,8 @@ proptest! {
     #[test]
     fn p5_json_restoration_equals_escaping_the_original(x in text()) {
         let mut vault = Vault::default();
-        let redacted = tokenize(&x, Selection::ALL, &mut vault).into_owned();
-        let bytes = vault.to_bytes();
+        let redacted = tokenize(&x, Selection::ALL, &mut vault).unwrap().into_owned();
+        let bytes = vault.to_bytes().unwrap();
         let view = VaultView::new(&bytes).unwrap();
         prop_assert_eq!(
             detokenize(&json_inner(&redacted), &view, Selection::ALL, Escape::Json).into_owned(),
@@ -251,10 +251,10 @@ proptest! {
     #[test]
     fn p6_known_messages_are_stable(history in prop::collection::vec(text(), 1..5)) {
         let mut vault = Vault::default();
-        let first: Vec<String> = history.iter().map(|m| tokenize(m, Selection::ALL, &mut vault).into_owned()).collect();
+        let first: Vec<String> = history.iter().map(|m| tokenize(m, Selection::ALL, &mut vault).unwrap().into_owned()).collect();
         let settled = vault.clone();
         for (message, expected) in history.iter().zip(&first) {
-            prop_assert_eq!(&tokenize(message, Selection::ALL, &mut vault).into_owned(), expected);
+            prop_assert_eq!(&tokenize(message, Selection::ALL, &mut vault).unwrap().into_owned(), expected);
         }
         prop_assert_eq!(vault, settled);
     }
@@ -264,7 +264,7 @@ proptest! {
     fn p7_derived_vaults_are_deterministic(history in prop::collection::vec(text(), 1..5)) {
         let derive = || {
             let mut vault = Vault::default();
-            let out: Vec<String> = history.iter().map(|m| tokenize(m, Selection::ALL, &mut vault).into_owned()).collect();
+            let out: Vec<String> = history.iter().map(|m| tokenize(m, Selection::ALL, &mut vault).unwrap().into_owned()).collect();
             (out, vault)
         };
         prop_assert_eq!(derive(), derive());
@@ -275,9 +275,9 @@ proptest! {
     fn p8_vault_state_round_trips(history in prop::collection::vec(text(), 0..4)) {
         let mut vault = Vault::default();
         for message in &history {
-            tokenize(message, Selection::ALL, &mut vault);
+            tokenize(message, Selection::ALL, &mut vault).unwrap();
         }
-        let bytes = vault.to_bytes();
+        let bytes = vault.to_bytes().unwrap();
         prop_assert!(VaultView::new(&bytes).is_ok());
         prop_assert_eq!(Vault::from_bytes(&bytes).unwrap(), vault);
         prop_assert_eq!(Vault::from_bytes(&[]).unwrap(), Vault::default());
@@ -306,7 +306,7 @@ proptest! {
     #[test]
     fn p10_bracket_free_deltas_pass_through(chunk in "[^\\[]{0,64}") {
         let vault = Vault::default();
-        let bytes = vault.to_bytes();
+        let bytes = vault.to_bytes().unwrap();
         let view = VaultView::new(&bytes).unwrap();
         prop_assert_eq!(detokenize_chunk("", &chunk, &view, Selection::ALL, Escape::Json), (chunk.clone(), String::new()));
     }
@@ -316,9 +316,9 @@ proptest! {
     #[ignore = "needs detector context stability; see GitHub issue for the pre-existing detector bug"]
     fn p11_tokenization_is_idempotent(x in separated_text(), selection in selection()) {
         let mut vault = Vault::default();
-        let once = tokenize(&x, selection, &mut vault).into_owned();
+        let once = tokenize(&x, selection, &mut vault).unwrap().into_owned();
         let before = vault.clone();
-        let twice = tokenize(&once, selection, &mut vault).into_owned();
+        let twice = tokenize(&once, selection, &mut vault).unwrap().into_owned();
         prop_assert_eq!(twice, once);
         prop_assert_eq!(vault, before);
     }
@@ -328,7 +328,7 @@ proptest! {
     #[ignore = "needs detector context stability; see GitHub issue for the pre-existing detector bug"]
     fn p12_tokenized_output_has_no_detectable_values(x in separated_text()) {
         let mut vault = Vault::default();
-        let redacted = tokenize(&x, Selection::ALL, &mut vault).into_owned();
+        let redacted = tokenize(&x, Selection::ALL, &mut vault).unwrap().into_owned();
         prop_assert_eq!(sanitize::secrets(&redacted, Categories::ALL).into_owned(), redacted.clone());
         prop_assert!(pii::detect(&redacted, pii::Categories::ALL).is_empty());
     }
@@ -341,7 +341,8 @@ fn golden_state_two_passwords() {
         "password=Secret1\npassword=Secret2\n",
         Selection::ALL,
         &mut vault,
-    );
+    )
+    .unwrap();
     let expected = hex(concat!(
         "53 56 54 01 ",
         "00000000 00000000 00000000 00000000 00000000 02000000 00000000 00000000 ",
@@ -352,7 +353,7 @@ fn golden_state_two_passwords() {
         "07000000 0e000000 ",
         "53 65 63 72 65 74 31 53 65 63 72 65 74 32"
     ));
-    assert_eq!(vault.to_bytes(), expected);
+    assert_eq!(vault.to_bytes().unwrap(), expected);
     assert_eq!(Vault::from_bytes(&expected).unwrap(), vault);
 
     let view = VaultView::new(&expected).unwrap();
@@ -371,7 +372,9 @@ fn golden_state_two_passwords() {
 #[test]
 fn golden_state_hole_from_literal_token() {
     let mut vault = Vault::default();
-    let output = tokenize("[EMAIL_1] bob@example.com", Selection::ALL, &mut vault).into_owned();
+    let output = tokenize("[EMAIL_1] bob@example.com", Selection::ALL, &mut vault)
+        .unwrap()
+        .into_owned();
     assert_eq!(output, "[EMAIL_1] [EMAIL_2]");
 
     let expected = hex(concat!(
@@ -385,7 +388,7 @@ fn golden_state_hole_from_literal_token() {
         "00000000 0f000000 ",
         "62 6f 62 40 65 78 61 6d 70 6c 65 2e 63 6f 6d"
     ));
-    assert_eq!(vault.to_bytes(), expected);
+    assert_eq!(vault.to_bytes().unwrap(), expected);
     assert_eq!(Vault::from_bytes(&expected).unwrap(), vault);
 
     let view = VaultView::new(&expected).unwrap();
@@ -398,7 +401,9 @@ fn golden_state_hole_from_literal_token() {
 #[test]
 fn golden_state_reserves_literal_beyond_issued_count() {
     let mut vault = Vault::default();
-    let output = tokenize("[EMAIL_5]", Selection::ALL, &mut vault).into_owned();
+    let output = tokenize("[EMAIL_5]", Selection::ALL, &mut vault)
+        .unwrap()
+        .into_owned();
     assert_eq!(output, "[EMAIL_5]");
 
     let expected = hex(concat!(
@@ -410,7 +415,7 @@ fn golden_state_reserves_literal_beyond_issued_count() {
         "00000000 00000000 00000000 00000000 00000000 00000000 00000000 ",
         "00000000 00000000 00000000 00000000 00000000 00000000 00000000"
     ));
-    assert_eq!(vault.to_bytes(), expected);
+    assert_eq!(vault.to_bytes().unwrap(), expected);
     assert_eq!(Vault::from_bytes(&expected).unwrap(), vault);
 }
 
@@ -444,9 +449,9 @@ fn invalid_state_is_rejected_without_echoing_values() {
 fn overlapping_secret_is_withheld_from_email_only_restoration() {
     let original = "password=Alpha&beta@example.com";
     let mut vault = Vault::default();
-    let output = tokenize(original, Selection::ALL, &mut vault);
+    let output = tokenize(original, Selection::ALL, &mut vault).unwrap();
     assert_eq!(output, "password=[PASSWORD_1]");
-    let bytes = vault.to_bytes();
+    let bytes = vault.to_bytes().unwrap();
     let view = VaultView::new(&bytes).unwrap();
     let email_only = Selection {
         secrets: Categories::NONE,
@@ -466,8 +471,9 @@ fn corrupt_offsets_cannot_cross_category_boundaries() {
         "password=abc\npassword=def\nbob@example.com",
         Selection::ALL,
         &mut vault,
-    );
-    let mut bytes = vault.to_bytes();
+    )
+    .unwrap();
+    let mut bytes = vault.to_bytes().unwrap();
     // Rewind the last password offset into the first password.
     bytes[124..128].copy_from_slice(&1u32.to_le_bytes());
     assert_eq!(

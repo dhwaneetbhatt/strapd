@@ -382,12 +382,13 @@ fn detokenize_rejects_invalid_utf8_on_stdin() {
 fn invalid_vault_state_is_reported_without_echoing_values() {
     let dir = directory("invalid-state");
     let vault = vault(&dir);
+    let created = strapd(
+        &["sanitize", "all", "--tokenize", "--vault", &vault],
+        Some(b"plain"),
+    );
+    assert_success(&created, b"plain");
+    // Overwrite in place to retain the permissions that the CLI set on creation.
     fs::write(&vault, b"not a vault").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&vault, fs::Permissions::from_mode(0o600)).unwrap();
-    }
     let result = strapd(
         &[
             "sanitize",

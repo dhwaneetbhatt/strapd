@@ -2,10 +2,44 @@ use super::state::{MAGIC, RESERVED, VaultView, read_u32};
 use super::token::Token;
 use std::collections::{BTreeSet, HashMap};
 
+#[cfg(test)]
+mod tests;
+
+const HEADER_SIZE: u64 = 120;
+
+fn capacity_error() -> String {
+    "Vault capacity exceeded".to_owned()
+}
+
 /// Token-to-value mapping for one conversation. Holds plaintext secrets.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Vault {
     kinds: [Kind; 14],
+    lengths: StateLengths,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct StateLengths {
+    slots: u32,
+    reserved: u32,
+    values: u32,
+}
+
+impl StateLengths {
+    fn encoded_len(self) -> Result<usize, String> {
+        let size = HEADER_SIZE
+            + u64::from(self.slots) * 4
+            + u64::from(self.reserved) * 5
+            + u64::from(self.values);
+        isize::try_from(size)
+            .map(|size| size as usize)
+            .map_err(|_| capacity_error())
+    }
+}
+
+pub(super) struct Checkpoint {
+    issued: [usize; 14],
+    lengths: StateLengths,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -17,42 +51,109 @@ struct Kind {
     reserved: BTreeSet<u32>,
 }
 
+impl Kind {
+    fn reserve_slots(&mut self, additional: usize) -> Result<(), String> {
+        // Geometric growth can exceed the platform limit even if the new slots fit.
+        self.values
+            .try_reserve(additional)
+            .or_else(|_| self.values.try_reserve_exact(additional))
+            .map_err(|_| capacity_error())
+    }
+}
+
 impl Vault {
-    pub(super) fn ordinal(&mut self, kind: u8, value: &str) -> u32 {
+    pub(super) fn ordinal(&mut self, kind: u8, value: &str) -> Result<u32, String> {
         let kind = &mut self.kinds[kind as usize];
         if let Some(&ordinal) = kind.ordinals.get(value) {
-            return ordinal;
+            return Ok(ordinal);
         }
-        loop {
-            let next = u32::try_from(kind.values.len() + 1).expect("vault exceeds 4 GiB");
-            if kind.reserved.remove(&next) {
-                kind.values.push(None);
-                continue;
-            }
-            kind.values.push(Some(value.into()));
-            kind.ordinals.insert(value.into(), next);
-            return next;
+        let issued = as_u32(kind.values.len())?;
+        let next = next_ordinal(issued, &kind.reserved)?;
+        let added_slots = next - issued;
+        let lengths = StateLengths {
+            slots: self
+                .lengths
+                .slots
+                .checked_add(added_slots)
+                .ok_or_else(capacity_error)?,
+            reserved: self.lengths.reserved - (added_slots - 1),
+            values: self
+                .lengths
+                .values
+                .checked_add(as_u32(value.len())?)
+                .ok_or_else(capacity_error)?,
+        };
+        lengths.encoded_len()?;
+        kind.reserve_slots(added_slots as usize)?;
+        kind.ordinals.try_reserve(1).map_err(|_| capacity_error())?;
+        for ordinal in issued + 1..next {
+            kind.reserved.remove(&ordinal);
+            kind.values.push(None);
+        }
+        kind.values.push(Some(value.into()));
+        kind.ordinals.insert(value.into(), next);
+        self.lengths = lengths;
+        Ok(next)
+    }
+
+    pub(super) fn reserve(&mut self, token: Token) -> Result<bool, String> {
+        let kind = &mut self.kinds[token.kind as usize];
+        if token.ordinal as usize <= kind.values.len() || kind.reserved.contains(&token.ordinal) {
+            return Ok(false);
+        }
+        let lengths = StateLengths {
+            reserved: self
+                .lengths
+                .reserved
+                .checked_add(1)
+                .ok_or_else(capacity_error)?,
+            ..self.lengths
+        };
+        lengths.encoded_len()?;
+        kind.reserved.insert(token.ordinal);
+        self.lengths = lengths;
+        Ok(true)
+    }
+
+    pub(super) fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            issued: std::array::from_fn(|kind| self.kinds[kind].values.len()),
+            lengths: self.lengths,
         }
     }
 
-    pub(super) fn reserve(&mut self, token: Token) {
-        let kind = &mut self.kinds[token.kind as usize];
-        if token.ordinal as usize > kind.values.len() {
-            kind.reserved.insert(token.ordinal);
+    pub(super) fn rollback(&mut self, checkpoint: Checkpoint, new_reservations: &[Token]) {
+        for (kind, issued) in self.kinds.iter_mut().zip(checkpoint.issued) {
+            for (index, slot) in kind.values.drain(issued..).enumerate() {
+                match slot {
+                    Some(value) => {
+                        kind.ordinals.remove(value.as_ref());
+                    }
+                    None => {
+                        kind.reserved.insert((issued + index + 1) as u32);
+                    }
+                }
+            }
         }
+        for token in new_reservations {
+            self.kinds[token.kind as usize]
+                .reserved
+                .remove(&token.ordinal);
+        }
+        self.lengths = checkpoint.lengths;
     }
 
     /// Serialize to the opaque state layout documented in `state.rs`.
-    /// Panics only if the accumulation overflows 32-bit lengths.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let slots: usize = self.kinds.iter().map(|kind| kind.values.len()).sum();
-        let reserved: usize = self.kinds.iter().map(|kind| kind.reserved.len()).sum();
-        let mut bytes = Vec::with_capacity(120 + reserved * 5 + slots * 4);
+    pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(self.lengths.encoded_len()?)
+            .map_err(|_| capacity_error())?;
         bytes.extend_from_slice(MAGIC);
         for kind in &self.kinds {
-            bytes.extend_from_slice(&as_u32(kind.values.len()).to_le_bytes());
+            bytes.extend_from_slice(&as_u32(kind.values.len())?.to_le_bytes());
         }
-        bytes.extend_from_slice(&as_u32(reserved).to_le_bytes());
+        bytes.extend_from_slice(&self.lengths.reserved.to_le_bytes());
         for (index, kind) in self.kinds.iter().enumerate() {
             for &ordinal in &kind.reserved {
                 bytes.push(index as u8);
@@ -66,8 +167,8 @@ impl Vault {
             for value in &kind.values {
                 let length = value.as_deref().map_or(0, str::len);
                 end = end
-                    .checked_add(as_u32(length))
-                    .expect("vault exceeds 4 GiB");
+                    .checked_add(as_u32(length)?)
+                    .ok_or_else(capacity_error)?;
                 bytes.extend_from_slice(&end.to_le_bytes());
             }
             let at = kind_ends + index * 4;
@@ -80,7 +181,7 @@ impl Vault {
         {
             bytes.extend_from_slice(value.as_bytes());
         }
-        bytes
+        Ok(bytes)
     }
 
     /// Fully validate and load state; errors name no values.
@@ -109,6 +210,11 @@ impl Vault {
         }
         let mut previous = 0usize;
         for (kind, &count) in counts.iter().enumerate() {
+            let entries = &mut vault.kinds[kind];
+            entries
+                .values
+                .try_reserve_exact(count as usize)
+                .map_err(|_| capacity_error())?;
             for ordinal in 1..=count {
                 let slot = view.slot_end(kind as u8, ordinal).ok_or_else(invalid)?;
                 if slot < previous {
@@ -118,26 +224,39 @@ impl Vault {
                     None
                 } else {
                     let value = view.value(kind as u8, ordinal).ok_or_else(invalid)?;
-                    if vault.kinds[kind]
+                    entries
                         .ordinals
-                        .insert(value.into(), ordinal)
-                        .is_some()
-                    {
+                        .try_reserve(1)
+                        .map_err(|_| capacity_error())?;
+                    if entries.ordinals.insert(value.into(), ordinal).is_some() {
                         return Err(invalid());
                     }
                     Some(value.into())
                 };
-                vault.kinds[kind].values.push(value);
+                entries.values.push(value);
                 previous = slot;
             }
         }
         if previous != view.values_len() {
             return Err(invalid());
         }
+        vault.lengths = StateLengths {
+            slots: counts.into_iter().sum(), // VaultView already checked the sum.
+            reserved,
+            values: u32::try_from(previous).map_err(|_| invalid())?,
+        };
         Ok(vault)
     }
 }
 
-fn as_u32(length: usize) -> u32 {
-    u32::try_from(length).expect("vault exceeds 4 GiB")
+fn next_ordinal(issued: u32, reserved: &BTreeSet<u32>) -> Result<u32, String> {
+    let mut next = issued.checked_add(1).ok_or_else(capacity_error)?;
+    while reserved.contains(&next) {
+        next = next.checked_add(1).ok_or_else(capacity_error)?;
+    }
+    Ok(next)
+}
+
+fn as_u32(length: usize) -> Result<u32, String> {
+    u32::try_from(length).map_err(|_| capacity_error())
 }

@@ -1,4 +1,4 @@
-use std::{borrow::Cow, ops::Range};
+use std::{borrow::Cow, convert::Infallible, ops::Range};
 
 pub(crate) struct Span<T> {
     pub range: Range<usize>,
@@ -49,16 +49,28 @@ pub(crate) fn render<'a, 's, T>(
     spans: &'s [Span<T>],
     mut replacement: impl FnMut(&'s Span<T>, &mut String),
 ) -> Cow<'a, str> {
+    try_render(input, spans, |span, output| {
+        replacement(span, output);
+        Ok::<_, Infallible>(())
+    })
+    .unwrap_or_else(|never| match never {})
+}
+
+pub(crate) fn try_render<'a, 's, T, E>(
+    input: &'a str,
+    spans: &'s [Span<T>],
+    mut replacement: impl FnMut(&'s Span<T>, &mut String) -> Result<(), E>,
+) -> Result<Cow<'a, str>, E> {
     if spans.is_empty() {
-        return Cow::Borrowed(input);
+        return Ok(Cow::Borrowed(input));
     }
     let mut output = String::with_capacity(input.len());
     let mut cursor = 0;
     for span in spans {
         output.push_str(&input[cursor..span.range.start]);
-        replacement(span, &mut output);
+        replacement(span, &mut output)?;
         cursor = span.range.end;
     }
     output.push_str(&input[cursor..]);
-    Cow::Owned(output)
+    Ok(Cow::Owned(output))
 }

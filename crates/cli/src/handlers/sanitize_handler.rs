@@ -47,8 +47,8 @@ fn tokenize(args: &ReversibleArgs<'_>) -> CommandResult {
     let input = required_text(args.text, "text")?;
     let bytes = vault::load_or_empty(args.vault)?;
     let mut vault = Vault::from_bytes(&bytes)?;
-    let output = strapd_core::sanitize::tokenize(&input, args.selection, &mut vault).into_owned();
-    vault::save(args.vault, &vault.to_bytes())?;
+    let output = strapd_core::sanitize::tokenize(&input, args.selection, &mut vault)?.into_owned();
+    vault::save(args.vault, &vault.to_bytes()?)?;
     text_result(output)
 }
 
