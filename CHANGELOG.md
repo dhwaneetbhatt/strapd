@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.6.0] - 2026-12-07
+
 ### core
 
 - feat: add line diff with intra-line change emphasis and unified patch rendering, sub-millisecond on 10 MB inputs with localized changes
@@ -18,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### wasm
 
-- feat: expose text diff from the browser module and the portable WIT package (`strapd:tools@0.2.0`)
+- feat: expose text diff from the browser module and the portable WIT package
 - feat: expose stateless `tokenize` and streaming `detokenize` in the portable WIT package (`strapd:tools@0.3.0`)
 
 ### documentation
