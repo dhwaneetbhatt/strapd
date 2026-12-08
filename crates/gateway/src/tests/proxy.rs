@@ -23,7 +23,7 @@ async fn messages_route_splices_history_and_rejects_bad_requests() {
     let (base, stop, server) = gateway(Provider::Anthropic, &upstream).await;
     let client = reqwest::Client::new();
     let path = format!("{base}/v1/messages");
-    let raw = r#"{ "messages": [{"content":"password=FixturePass418"},{"content":"also FixturePass418"},{"content":[{"signature":"[PASSWORD_1]","thinking":"[PASSWORD_1]","type":"thinking"}]}], "extra": 1e3 }"#;
+    let raw = r#"{ "messages": [{"content":"password=FixturePass418"},{"content":"also FixturePass418"},{"content":[{"type":"document","source":{"type":"url","url":"https://example.test/FixtureAttachment"}},{"signature":"[PASSWORD_1]","thinking":"[PASSWORD_1]","type":"thinking"}]}], "extra": 1e3 }"#;
     let expected = raw.replace("FixturePass418", "[PASSWORD_1]");
     for _ in 0..2 {
         let response = client
@@ -451,7 +451,14 @@ fn gateway_output_excludes_fixture_values() {
         .output()
         .unwrap();
     assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr)
+            .matches("Claude attachment detected")
+            .count(),
+        1
+    );
     for channel in [output.stdout, output.stderr] {
+        assert!(!String::from_utf8_lossy(&channel).contains("FixtureAttachment"));
         assert!(!String::from_utf8_lossy(&channel).contains("FixturePass418"));
     }
 }

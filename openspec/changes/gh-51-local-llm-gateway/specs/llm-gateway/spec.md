@@ -19,7 +19,7 @@ The gateway SHALL refuse connections beyond its active connection limit, enforce
 ### Requirement: Requests are tokenized before they leave the machine
 For each supported endpoint, the gateway SHALL tokenize every model-visible string in the request with the session vault and every secret and PII category selected. Model-visible strings include system prompts, message text, tool inputs, tool results and documents.
 - Content that the provider signs or encrypts, such as thinking blocks, signatures and encrypted reasoning, SHALL be forwarded byte-for-byte.
-- Binary payloads such as base64 image data, protocol identifiers and tool definitions SHALL be forwarded unchanged.
+- Binary payloads such as base64 image data, protocol identifiers and tool definitions SHALL be forwarded unchanged. On the first unscanned Claude attachment, the gateway SHALL warn on standard error without logging the content or URL.
 - Headers, including credentials, SHALL be forwarded unchanged, except hop-by-hop headers and encodings the gateway must control in order to read the response. The gateway SHALL refuse upstream redirects so the original request cannot be retried outside the gateway.
 
 #### Scenario: Secret file read by the agent

@@ -80,3 +80,4 @@
 - [x] 9.10 Isolate the known-password property from unrelated detectors that can match generated values.
 - [x] 9.11 Bound unfinished stream blocks and tool argument nesting across events.
 - [x] 9.12 Apply an idle read timeout to upstream response headers and bodies.
+- [x] 9.13 Warn when a Claude request includes an unscanned attachment.

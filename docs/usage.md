@@ -297,7 +297,9 @@ strapd-gateway run -- codex 2>strapd-gateway.log
 
 The gateway logs error messages and HTTP status codes. Client diagnostics can contain restored values. Keep the log private.
 
-The gateway keeps signed thinking, encrypted reasoning, protocol IDs, and tool definitions unchanged. Binary uploads and new protocol formats can need separate support. If a label and its value are in different fields, detection can miss the value. When the gateway learns a value, it searches cached strings again. This can change the prefix that the model provider uses for prompt caching.
+Claude Code can send images, binary documents, and attachment URLs to the provider without redaction. A signed URL can contain credentials. The gateway writes a warning to standard error the first time it detects one of these attachments. To scan document text, paste it into the prompt. The gateway rejects image and file inputs from Codex.
+
+The gateway keeps signed thinking, encrypted reasoning, protocol IDs, and tool definitions unchanged. New protocol formats can need separate support. If a label and its value are in different fields, detection can miss the value. When the gateway learns a value, it searches cached strings again. This can change the prefix that the model provider uses for prompt caching.
 
 Local client history, command output, and files can contain restored values. The client's tool permissions control where these values go.
 

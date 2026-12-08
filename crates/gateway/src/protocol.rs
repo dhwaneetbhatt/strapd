@@ -94,6 +94,11 @@ fn value_strings(node: &Node, leaves: &mut Vec<Leaf>) {
     }
 }
 
+fn warn_unscanned_attachment() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| eprintln!("strapd-gateway: Claude attachment detected. Images, binary documents, and attachment URLs can reach the provider without redaction."));
+}
+
 fn anthropic_content(input: &str, content: &Node, leaves: &mut Vec<Leaf>) -> Result<(), Error> {
     if matches!(content.kind, Kind::String) {
         return text(content, leaves);
@@ -132,7 +137,7 @@ fn anthropic_content(input: &str, content: &Node, leaves: &mut Vec<Leaf>) -> Res
                             .ok_or("missing document content")?;
                         anthropic_content(input, content, leaves)?;
                     }
-                    "base64" | "url" => {}
+                    "base64" | "url" => warn_unscanned_attachment(),
                     _ => return Err("unsupported document source"),
                 }
                 for field in ["title", "context"] {
@@ -141,7 +146,8 @@ fn anthropic_content(input: &str, content: &Node, leaves: &mut Vec<Leaf>) -> Res
                     }
                 }
             }
-            "image" | "thinking" | "redacted_thinking" => {}
+            "image" => warn_unscanned_attachment(),
+            "thinking" | "redacted_thinking" => {}
             _ => {
                 for (key, value) in block.object()? {
                     if !matches!(
