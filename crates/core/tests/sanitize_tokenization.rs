@@ -247,16 +247,37 @@ proptest! {
         );
     }
 
-    /// P6: tokenizing known messages again changes neither text nor vault.
+    /// P6: the same input and prefilled state yield identical text and serialized vaults.
     #[test]
-    fn p6_known_messages_are_stable(history in prop::collection::vec(text(), 1..5)) {
+    fn p6_prefilled_tokenization_is_deterministic(
+        history in prop::collection::vec(text(), 1..5),
+        message in text(),
+    ) {
         let mut vault = Vault::default();
-        let first: Vec<String> = history.iter().map(|m| tokenize(m, Selection::ALL, &mut vault).unwrap().into_owned()).collect();
-        let settled = vault.clone();
-        for (message, expected) in history.iter().zip(&first) {
-            prop_assert_eq!(&tokenize(message, Selection::ALL, &mut vault).unwrap().into_owned(), expected);
+        for turn in &history {
+            tokenize(turn, Selection::ALL, &mut vault).unwrap();
         }
-        prop_assert_eq!(vault, settled);
+        let mut reloaded = Vault::from_bytes(&vault.to_bytes().unwrap()).unwrap();
+        let expected = tokenize(&message, Selection::ALL, &mut vault).unwrap();
+        prop_assert_eq!(tokenize(&message, Selection::ALL, &mut reloaded).unwrap(), expected);
+        prop_assert_eq!(vault, reloaded);
+    }
+
+    #[test]
+    fn p13_new_and_previously_known_values_round_trip(
+        value in alnum(8..=24).prop_filter("ordinary password", |s| s.bytes().any(|b| b.is_ascii_alphabetic())),
+    ) {
+        let mut vault = Vault::default();
+        let initial = format!("password={value}\nrepeat ({value})");
+        prop_assert_eq!(tokenize(&initial, Selection::ALL, &mut vault).unwrap(),
+            "password=[PASSWORD_1]\nrepeat ([PASSWORD_1])");
+
+        let later = format!("after compaction: {value}; leave {value}é and 9{value}");
+        let rendered = tokenize(&later, Selection::ALL, &mut vault).unwrap();
+        prop_assert_eq!(rendered.as_ref(), later.replacen(&value, "[PASSWORD_1]", 1));
+        let bytes = vault.to_bytes().unwrap();
+        let view = VaultView::new(&bytes).unwrap();
+        prop_assert_eq!(detokenize(&rendered, &view, Selection::ALL, Escape::None), later.as_str());
     }
 
     /// P7: re-deriving a vault from the same history is deterministic.
@@ -483,5 +504,115 @@ fn corrupt_offsets_cannot_cross_category_boundaries() {
     assert_eq!(
         Vault::from_bytes(&bytes).unwrap_err(),
         "Vault state is invalid"
+    );
+}
+
+#[test]
+fn overlapping_known_values_respect_boundaries_and_categories() {
+    let mut vault = Vault::default();
+    tokenize(
+        "password=FixturePass418\npassword=prefix-FixturePass418\nfixture@example.com",
+        Selection::ALL,
+        &mut vault,
+    )
+    .unwrap();
+
+    let selection = Selection {
+        secrets: Categories::ALL,
+        pii: pii::Categories::NONE,
+    };
+    let later = "xprefix-FixturePass418 fixture@example.com";
+    assert_eq!(
+        tokenize(later, selection, &mut vault).unwrap(),
+        "xprefix-[PASSWORD_1] fixture@example.com"
+    );
+}
+
+#[test]
+fn known_value_matches_after_repeated_punctuation_prefixes() {
+    let mut vault = Vault::default();
+    let value = format!("{}stop", ".".repeat(8_192));
+    assert_eq!(
+        tokenize(&format!("password='{value}'"), Selection::ALL, &mut vault).unwrap(),
+        "password='[PASSWORD_1]'"
+    );
+    let near_match = format!("{}go", ".".repeat(32_768));
+    let input = format!("{near_match} ({value})");
+    assert_eq!(
+        tokenize(&input, Selection::ALL, &mut vault).unwrap(),
+        format!("{near_match} ([PASSWORD_1])")
+    );
+}
+
+#[test]
+fn known_value_spans_never_rewrite_token_syntax() {
+    let mut vault = Vault::default();
+    tokenize("password=PASSWORD_99", Selection::ALL, &mut vault).unwrap();
+    let output = tokenize(
+        "[PASSWORD_99] PASSWORD_99 [PASSWORD_1]",
+        Selection::ALL,
+        &mut vault,
+    )
+    .unwrap();
+    assert_eq!(output, "[PASSWORD_99] [PASSWORD_1] [PASSWORD_1]");
+    assert_eq!(
+        tokenize("password=fixture1\nfixture1", Selection::ALL, &mut vault).unwrap(),
+        "password=[PASSWORD_2]\n[PASSWORD_2]"
+    );
+}
+
+#[test]
+fn short_vault_values_require_detection_context() {
+    let mut vault = Vault::default();
+    tokenize("password=short7", Selection::ALL, &mut vault).unwrap();
+    assert_eq!(
+        tokenize("bare short7", Selection::ALL, &mut vault).unwrap(),
+        "bare short7"
+    );
+}
+
+#[test]
+fn repeats_of_expanded_matches_are_tokenized_in_the_first_call() {
+    let mut vault = Vault::default();
+    tokenize("password=\"a7;tail99\"", Selection::ALL, &mut vault).unwrap();
+    let text = "password=x-a7;tail99\nrepeat x-a7;tail99";
+    let first = tokenize(text, Selection::ALL, &mut vault).unwrap();
+    assert_eq!(first, "password=[PASSWORD_2]\nrepeat [PASSWORD_2]");
+    assert_eq!(tokenize(text, Selection::ALL, &mut vault).unwrap(), first);
+}
+
+#[test]
+fn detectors_protect_text_around_literal_tokens() {
+    let mut vault = Vault::default();
+    assert_eq!(
+        tokenize(
+            "password=\"FixturePass418[EMAIL_99]tail\"",
+            Selection::ALL,
+            &mut vault
+        )
+        .unwrap(),
+        "password=\"[PASSWORD_1][EMAIL_99][PASSWORD_2]\""
+    );
+}
+
+#[test]
+fn earlier_known_secret_wins_over_later_detected_secret_within_pii() {
+    let mut vault = Vault::default();
+    tokenize("password=KnownPass418", Selection::ALL, &mut vault).unwrap();
+    let value = "foo+KnownPass418+sk_test_0123456789abcdef@example.com";
+    assert_eq!(
+        tokenize(value, Selection::ALL, &mut vault).unwrap(),
+        "[PASSWORD_2]"
+    );
+}
+
+#[test]
+fn known_overlap_does_not_hide_standalone_detected_values() {
+    let mut vault = Vault::default();
+    tokenize("password=\"a7;tail99\"", Selection::ALL, &mut vault).unwrap();
+    let text = "password=lead99-a7;tail99\nrepeat lead99-a7";
+    assert_eq!(
+        tokenize(text, Selection::ALL, &mut vault).unwrap(),
+        "password=[PASSWORD_2]\nrepeat [PASSWORD_3]"
     );
 }

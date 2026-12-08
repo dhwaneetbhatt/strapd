@@ -42,15 +42,15 @@ jobs:
           command: build
           target: ${{ matrix.platform.target }}
           toolchain: stable
-          args: -p strapd --locked --release
+          args: -p strapd -p strapd-gateway --locked --release
           strip: true
 
       - name: Package binary (linux/macos)
         if: matrix.platform.os != 'windows-2025'
         run: |
           cd target/${{ matrix.platform.target }}/release
-          tar czf ${{ matrix.platform.name }} strapd
-          rm strapd
+          tar czf ${{ matrix.platform.name }} strapd strapd-gateway
+          rm strapd strapd-gateway
 
       - name: Package binary (windows)
         if: matrix.platform.os == 'windows-2025'

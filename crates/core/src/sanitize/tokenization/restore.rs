@@ -87,6 +87,10 @@ impl Restorer {
         std::str::from_utf8(&self.carry[..self.len]).expect("carry is ASCII")
     }
 
+    pub fn has_carry(&self) -> bool {
+        self.len != 0
+    }
+
     pub fn push(&mut self, vault: &VaultView<'_>, chunk: &str, output: &mut String) {
         let mut rest = chunk;
         while self.len > 0 && !rest.is_empty() {

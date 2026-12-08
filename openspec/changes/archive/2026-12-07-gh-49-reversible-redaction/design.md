@@ -10,7 +10,7 @@ See proposal.md (Why) and specs for requirements.
 - The PII scanner already skips `[REDACTED_*]` and `[NAME_N]` pseudonym markers.
 
 **Constraints:**
-- The primary consumer is a Go gateway. It runs the portable core module in wazero, with pooled instances and many concurrent streams. Calls on an instance are serialized, and an instance cannot be pinned to a stream.
+- A latency-sensitive embedding host runs the portable core module with pooled instances and many concurrent streams. Calls on an instance are serialized, and an instance cannot be pinned to a stream.
 - The portable core module imports only WASI.
 - Research and a prototype were completed before this change. They contain a vendored sanitizer copy with these edits, 11 property tests run at 100k cases each, native and wazero benchmarks, and a draft of this design. They live in the untracked `experiments/` directory and may be read during implementation. Task group 10 removes them.
 

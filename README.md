@@ -33,6 +33,7 @@ It's primarily CLI-focused, with a WebApp and reusable Rust and [portable WASM l
 - **Date/Time**: timestamps
 - **Webapp Pipes**: reusable, sequential workflows composed from compatible tools
 - **Clipboard**: copy and paste (CLI only)
+- **LLM gateway**: reversible redaction for Claude Code and Codex on macOS and Linux
 
 Head over to the [webapp](https://dhwaneetbhatt.com/strapd/) for an interactive experience!
 

@@ -183,6 +183,10 @@ fn combined_hits(
     selection: Selection,
     tie: impl Fn(&CombinedHit, &CombinedHit) -> std::cmp::Ordering,
 ) -> Vec<spans::Span<CombinedHit>> {
+    resolve_combined(collect_hits(input, selection), tie, CombinedHit::kind)
+}
+
+fn collect_hits(input: &str, selection: Selection) -> Vec<spans::Span<CombinedHit>> {
     let mut found: Vec<_> = hits(input, selection.secrets)
         .into_iter()
         .map(|hit| spans::Span {
@@ -198,9 +202,17 @@ fn combined_hits(
                 value: CombinedHit::Pii(hit.value),
             }),
     );
-    spans::resolve_with(found, tie, |kind, overlapping| {
-        if matches!(kind, CombinedHit::Pii(_)) && matches!(overlapping, CombinedHit::Secret(_)) {
-            *kind = overlapping;
+    found
+}
+
+fn resolve_combined<T>(
+    hits: Vec<spans::Span<T>>,
+    tie: impl Fn(&T, &T) -> std::cmp::Ordering,
+    kind: impl Fn(&T) -> u8,
+) -> Vec<spans::Span<T>> {
+    spans::resolve_with(hits, tie, |current, overlapping| {
+        if kind(current) >= 8 && kind(&overlapping) < 8 {
+            *current = overlapping;
         }
     })
 }

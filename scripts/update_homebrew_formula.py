@@ -59,6 +59,13 @@ def main():
     for (os_name, arch), sha in shas.items():
         content = update_artifact(content, os_name, arch, sha)
 
+    content = re.sub(
+        r'^(\s*)bin\.install "strapd"$',
+        r'\1bin.install "strapd", "strapd-gateway"',
+        content,
+        flags=re.MULTILINE,
+    )
+
     with open(file_path, 'w') as f:
         f.write(content)
     

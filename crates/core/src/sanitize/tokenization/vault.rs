@@ -1,6 +1,10 @@
+mod delta;
+
+use super::known::{MIN_LENGTH, Matcher};
 use super::state::{MAGIC, RESERVED, VaultView, read_u32};
 use super::token::Token;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
@@ -12,10 +16,28 @@ fn capacity_error() -> String {
 }
 
 /// Token-to-value mapping for one conversation. Holds plaintext secrets.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Default)]
 pub struct Vault {
     kinds: [Kind; 14],
     lengths: StateLengths,
+    matcher: Option<Arc<Matcher>>,
+}
+
+impl PartialEq for Vault {
+    fn eq(&self, other: &Self) -> bool {
+        self.lengths == other.lengths && self.kinds == other.kinds
+    }
+}
+
+impl Eq for Vault {}
+
+impl std::fmt::Debug for Vault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Vault")
+            .field("lengths", &self.lengths)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -62,6 +84,33 @@ impl Kind {
 }
 
 impl Vault {
+    /// State counters used to detect additions along one vault's append history.
+    /// Compare revisions only between a vault and its own clones.
+    pub fn revision(&self) -> (u32, u32, u32) {
+        (
+            self.lengths.slots,
+            self.lengths.reserved,
+            self.lengths.values,
+        )
+    }
+
+    pub(super) fn matcher(&mut self) -> Result<&Matcher, String> {
+        if self.matcher.is_none() {
+            let values = self.kinds.iter().enumerate().flat_map(|(kind, entries)| {
+                entries
+                    .ordinals
+                    .keys()
+                    .map(move |value| (value.as_ref(), kind as u8))
+            });
+            self.matcher = Some(Arc::new(Matcher::build(values)?));
+        }
+        Ok(self.matcher.as_deref().expect("matcher initialized"))
+    }
+
+    pub(super) fn contains(&self, kind: u8, value: &str) -> bool {
+        self.kinds[kind as usize].ordinals.contains_key(value)
+    }
+
     pub(super) fn ordinal(&mut self, kind: u8, value: &str) -> Result<u32, String> {
         let kind = &mut self.kinds[kind as usize];
         if let Some(&ordinal) = kind.ordinals.get(value) {
@@ -93,6 +142,9 @@ impl Vault {
         kind.values.push(Some(value.into()));
         kind.ordinals.insert(value.into(), next);
         self.lengths = lengths;
+        if value.len() >= MIN_LENGTH {
+            self.matcher = None;
+        }
         Ok(next)
     }
 
@@ -139,6 +191,9 @@ impl Vault {
             self.kinds[token.kind as usize]
                 .reserved
                 .remove(&token.ordinal);
+        }
+        if self.lengths.values != checkpoint.lengths.values {
+            self.matcher = None;
         }
         self.lengths = checkpoint.lengths;
     }

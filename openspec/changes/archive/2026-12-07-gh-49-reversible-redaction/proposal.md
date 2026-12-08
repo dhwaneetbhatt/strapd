@@ -1,6 +1,6 @@
 ## Why
 
-Secret and PII sanitization is one-way. Clients that send text to a model or service need the original values back in the response, byte-exact and as the response streams. Without that, they must either leak values or lose them (GitHub issue #49). The main consumer is a gateway that embeds the portable WASM package in a latency-sensitive request path. Restoration therefore has to cost microseconds per streamed chunk, whatever the vault size.
+Secret and PII sanitization is one-way. Clients that send text to a model or service need the original values back in the response, byte-exact and as the response streams. Without that, they must either leak values or lose them (GitHub issue #49). The portable WASM package is intended for latency-sensitive embedding hosts. Restoration therefore has to cost microseconds per streamed chunk, whatever the vault size.
 
 ## What Changes
 

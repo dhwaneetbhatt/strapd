@@ -8,6 +8,7 @@ default = ["browser"]
 browser = ["getrandom/wasm_js", "uuid/js", "chrono/wasmbind"]
 
 [dependencies]
+aho-corasick = "1.1"
 imara-diff = "=0.2.0"
 memchr = "2.8"
 bytecount = { version = "0.6.9", features = ["runtime-dispatch-simd"] }
