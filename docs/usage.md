@@ -303,6 +303,8 @@ Local client history, command output, and files can contain restored values. The
 
 The gateway keeps one vault per session. It encrypts append-only vault files with a key from macOS Keychain or Linux Secret Service. If the keystore is unavailable, the gateway reports that it will keep vaults in memory. The encrypted files are private to the current user.
 
+The gateway requires a session ID for each model request. If your client never sends a session ID, add `--without-session-id` to `run` or `serve`. In this mode, `run` uses the project vault and `serve` uses an in-memory vault.
+
 - macOS stores the files in `~/Library/Application Support/strapd-gateway/sessions`. The installation key is in Keychain under service `strapd-gateway`, account `install-key`.
 - Linux stores the files in `$XDG_STATE_HOME/strapd-gateway/sessions` or `~/.local/state/strapd-gateway/sessions`.
 
@@ -314,7 +316,7 @@ Before you remove a vault, stop the gateway that owns the session.
 
 - Use `strapd-gateway sessions prune` to remove unlocked vaults after seven days of inactivity.
 - Use `strapd-gateway sessions rm <session-id>` to remove one vault. For a Codex vault, add `--provider codex`.
-- If the client has no session ID, use `strapd-gateway sessions rm --project <directory>` to remove the fallback vault.
+- To remove a project vault, use `strapd-gateway sessions rm --project <directory>`.
 
 If the gateway crashes before it flushes the vault, it can lose the latest records.
 

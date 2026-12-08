@@ -147,7 +147,7 @@ Each SSE event is handled as follows:
 
 ### D9. Session identity
 
-Use `session-id` for Codex and `x-claude-code-session-id` for Claude Code. The same ID appeared on all eight live requests across `--resume` and `/compact`. If the header is absent, `run` keys the vault by the canonical project directory and takes an advisory file lock. Concurrent sessions in the same project then share one vault, under a mutex in-process and serialized across processes by the lock. `serve` without a session id uses one vault per gateway process, in memory only.
+Require `session-id` for Codex and `x-claude-code-session-id` for Claude Code on tokenized requests. Claude Code sent the same ID on all eight live requests across `--resume` and `/compact`. For clients that never send an identifier, `--without-session-id` selects a single vault and rejects session headers. In this mode, `run` keys the vault by the canonical project directory and takes an advisory file lock. `serve` uses one in-memory vault per gateway process.
 
 ### D10. Persistence: an append-only encrypted log
 

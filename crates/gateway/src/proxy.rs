@@ -7,7 +7,7 @@ use hyper::{
     body::{Frame, Incoming},
     header::{self, HeaderMap},
 };
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::json;
 use strapd_core::sanitize::VaultView;
 use tokio::{net::TcpListener, task::JoinSet};
@@ -17,6 +17,8 @@ use crate::{protocol::Provider, registry::Registry, response};
 type Body = UnsyncBoxBody<Bytes, io::Error>;
 type Error = (StatusCode, &'static str);
 const MAX_BODY: usize = 32 * 1024 * 1024;
+const MAX_CONNECTIONS: usize = 64;
+pub(super) const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Proxy {
     prefix: String,
@@ -71,13 +73,14 @@ impl Proxy {
     }
 
     pub async fn serve(
-        self: Arc<Self>,
+        self,
         listener: TcpListener,
         stop: tokio::sync::oneshot::Receiver<()>,
     ) -> io::Result<()> {
         if !listener.local_addr()?.ip().is_loopback() {
             return Err(io::Error::other("gateway listener must be loopback"));
         }
+        let proxy = Arc::new(self);
         tokio::pin!(stop);
         let mut connections = JoinSet::new();
         let mut prune = tokio::time::interval(Duration::from_secs(3600));
@@ -86,13 +89,22 @@ impl Proxy {
             tokio::select! {
                 _ = &mut stop => break,
                 _ = prune.tick() => {
-                    if self.registry.prune().is_err() {
+                    if proxy.registry.prune().is_err() {
                         eprintln!("strapd-gateway: session pruning failed");
                     }
                 }
-                next = listener.accept() => {
-                    let (socket, _) = next?;
-                    let proxy = self.clone();
+                next = listener.accept(), if connections.len() < MAX_CONNECTIONS => {
+                    let socket = match next {
+                        Ok((socket, _)) => socket,
+                        Err(error) if matches!(error.raw_os_error(), Some(libc::EBADF | libc::EINVAL | libc::ENOTSOCK)) => {
+                            return Err(error);
+                        }
+                        Err(_) => {
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                            continue;
+                        }
+                    };
+                    let proxy = proxy.clone();
                     connections.spawn(async move {
                         let service = hyper::service::service_fn(|request| async {
                             let response = proxy.forward(request).await
@@ -100,6 +112,8 @@ impl Proxy {
                             Ok::<_, Infallible>(response)
                         });
                         let _ = hyper::server::conn::http1::Builder::new()
+                            .timer(TokioTimer::new())
+                            .header_read_timeout(HEADER_TIMEOUT)
                             .serve_connection(TokioIo::new(socket), service).await;
                     });
                 }
@@ -107,7 +121,11 @@ impl Proxy {
             }
         }
         connections.shutdown().await;
-        Ok(())
+        Arc::into_inner(proxy)
+            .ok_or_else(|| io::Error::other("gateway connections did not shut down"))?
+            .registry
+            .shutdown()
+            .map_err(io::Error::other)
     }
 
     async fn forward(&self, incoming: Request<Incoming>) -> Result<Response<Body>, Error> {

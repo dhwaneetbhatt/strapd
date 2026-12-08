@@ -235,9 +235,7 @@ impl Writer {
                     }
                 }
                 for log in opened.into_iter().filter_map(|log| log.upgrade()) {
-                    if let Ok(log) = log.lock()
-                        && log.file.sync_all().is_err()
-                    {
+                    if log.lock().map_or(true, |log| log.file.sync_all().is_err()) {
                         state.store(true, Ordering::Release);
                         eprintln!("strapd-gateway: session vault flush failed");
                     }
@@ -266,14 +264,19 @@ impl Writer {
             .try_send((log, delta))
             .map_err(|_| "vault writer unavailable")
     }
+
+    pub fn finish(&mut self) -> Result<(), Error> {
+        self.queue.take();
+        if let Some(worker) = self.worker.take() {
+            worker.join().map_err(|_| "vault writer failed")?;
+        }
+        self.check()
+    }
 }
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        self.queue.take();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        let _ = self.finish();
     }
 }
 
@@ -446,3 +449,7 @@ pub fn remove(directory: &Path, id: &str) -> Result<(), Error> {
     let _lock = locked_vault(&path)?;
     fs::remove_file(path).map_err(|_| "session removal failed")
 }
+
+#[cfg(test)]
+#[path = "tests/persistence.rs"]
+mod tests;

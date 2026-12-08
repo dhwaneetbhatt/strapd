@@ -16,7 +16,6 @@ fn rejects_codex_routing_overrides() {
         "--local-provider",
         "--cloud",
         "--enable=tui_multi_backend",
-        "cloud",
     ] {
         let args = ["exec", flag].map(OsString::from);
         assert!(validate_codex_args(&args).is_err(), "{flag}");
@@ -25,6 +24,29 @@ fn rejects_codex_routing_overrides() {
     assert!(validate_codex_args(&args).is_ok());
     let args = ["exec", "--enable", "enable_request_compression"].map(OsString::from);
     assert!(validate_codex_args(&args).is_err());
+    let args = ["--model", "cloud", "cloud"].map(OsString::from);
+    assert!(validate_codex_args(&args).is_err());
+    let args = ["--image=fixture.png", "cloud"].map(OsString::from);
+    assert!(validate_codex_args(&args).is_err());
+    let args = ["ordinary-prompt", "cloud"].map(OsString::from);
+    assert!(validate_codex_args(&args).is_err());
+    let args = ["--image", "fixture.png", "--sandbox", "read-only", "cloud"].map(OsString::from);
+    assert!(validate_codex_args(&args).is_err());
+}
+
+#[test]
+fn codex_routing_words_are_valid_prompts_and_option_values() {
+    for args in [
+        &["exec", "cloud"][..],
+        &["exec", "resume", "fixture-thread", "app-server"],
+        &["--model", "cloud", "exec", "queue"],
+        &["--model", "cloud", "hello"],
+        &["--image", "fixture.png", "cloud"],
+        &["--", "cloud"],
+    ] {
+        let args = args.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(validate_codex_args(&args).is_ok(), "{args:?}");
+    }
 }
 
 #[test]

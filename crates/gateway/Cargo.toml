@@ -16,7 +16,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 libc = "0.2"
 memchr = "2.8"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
-serde_json = { version = "1.0.152", features = ["raw_value"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
 strapd-core = { path = "../core", default-features = false }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "signal", "process", "sync", "time"] }

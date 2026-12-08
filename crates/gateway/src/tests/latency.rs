@@ -132,7 +132,13 @@ async fn loopback() {
     for turn in 0..1050 {
         for index in [turn % 2, (turn + 1) % 2] {
             let start = Instant::now();
-            let response = client.post(&urls[index]).body(body).send().await.unwrap();
+            let response = client
+                .post(&urls[index])
+                .header("x-claude-code-session-id", "loopback")
+                .body(body)
+                .send()
+                .await
+                .unwrap();
             assert!(response.status().is_success());
             assert!(!response.bytes().await.unwrap().is_empty());
             if turn >= 50 {

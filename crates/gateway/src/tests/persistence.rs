@@ -21,10 +21,11 @@ fn encrypted_session_reloads_values_literals_and_rejects_tampering() {
         "password=[PASSWORD_1]\n[PASSWORD_9]"
     );
     {
-        let writer = Writer::new().unwrap();
+        let mut writer = Writer::new().unwrap();
         writer
             .append(log.clone(), vault.encode_delta(&initial).unwrap())
             .unwrap();
+        writer.finish().unwrap();
     }
     drop(log);
     let path = fs::read_dir(&directory)
@@ -99,6 +100,21 @@ fn encrypted_session_reloads_values_literals_and_rejects_tampering() {
     file.set_len(0).unwrap();
     assert!(matches!(store.load("fixture"), Err("invalid vault header")));
     assert_eq!(file.metadata().unwrap().len(), 0);
+}
+
+#[test]
+fn finishing_the_writer_reports_a_failed_queued_save() {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("sessions");
+    let store = Store::new(directory.clone(), &[7; 32]).unwrap();
+    let (_, log) = store.load("fixture").unwrap();
+    log.lock().unwrap().file = OpenOptions::new()
+        .read(true)
+        .open(directory.join(super::session_name("fixture")))
+        .unwrap();
+    let mut writer = Writer::new().unwrap();
+    writer.append(log, vec![0; 4]).unwrap();
+    assert!(writer.finish().is_err());
 }
 
 #[test]

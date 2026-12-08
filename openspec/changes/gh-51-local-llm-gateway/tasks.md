@@ -23,7 +23,7 @@
 
 ## 3. Gateway crate and request path
 
-- [ ] 3.1 Add `crates/gateway` (`strapd-gateway`) with platform gating so Windows builds a stub; check that the workspace builds and Windows CI still passes (D2). The native workspace and x86-64 Windows workspace checked locally, as did the ARM64 Windows gateway stub. Hosted Windows CI remains pending.
+- [x] 3.1 Add `crates/gateway` (`strapd-gateway`) with platform gating so Windows builds a stub; check that the workspace builds and Windows CI still passes (D2). The native workspace, x86-64 Windows workspace, and ARM64 Windows gateway stub checked locally. The hosted Windows vault job passed on the first PR commit.
 - [x] 3.2 Add the loopback listener, secret prefix, routing and the upstream client (rustls, platform verifier, `Accept-Encoding: identity`, header pass-through) (D3, D12)
 - [x] 3.3 Move the scanner, D6 rules and per-string cache from the PoC into the crate, with tests outside the implementation files
 - [x] 3.4 Fail closed: unknown `POST`s, malformed bodies, unsupported model-visible shapes, duplicate block discriminators, unsupported encodings and vault errors return provider-format errors without values
@@ -65,3 +65,11 @@
 - [x] 8.3 Wait for install-key initialization and reject empty existing vaults.
 - [x] 8.4 Match known values in one overlapping scan with boundary checks.
 - [x] 8.5 Report gateway errors on standard error, document client diagnostics and vault storage, and verify the review fixes.
+
+## 9. Pull request review and CI
+
+- [x] 9.1 Update serde_json and fix fixed-size slice iteration for the hosted Clippy version.
+- [x] 9.2 Bound accepted connections, time out idle headers, and tolerate transient accept failures.
+- [x] 9.3 Require consistent session identity and reject unexpected headers in explicit headerless mode.
+- [x] 9.4 Keep valid Codex prompts and option values while rejecting routing overrides.
+- [x] 9.5 Report vault write and flush errors at shutdown.

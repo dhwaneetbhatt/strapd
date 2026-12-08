@@ -6,6 +6,7 @@ Run coding agents through a local gateway that tokenizes secrets and PII in ever
 
 ### Requirement: Gateway accepts only its own local clients
 The gateway SHALL listen only on a loopback address. Each start SHALL generate a random secret path prefix of at least 128 bits. A request whose path does not begin with the prefix SHALL be rejected with HTTP 404, without being forwarded and without echoing the request.
+The gateway SHALL limit active connections, close clients that leave HTTP headers incomplete past the deadline, and keep running after transient accept errors.
 
 #### Scenario: Request without the prefix
 - **WHEN** a local process sends `POST /v1/messages` to the gateway port without the secret prefix
@@ -69,11 +70,13 @@ Within a session, a string with unchanged redaction matches SHALL be sent upstre
 
 ### Requirement: Session vaults persist securely
 The gateway SHALL keep one vault per session, so that a resumed session restores and protects the same values.
+- By default, the gateway SHALL require a session identifier on every tokenized request. An explicitly headerless gateway SHALL reject requests with a session identifier. The gateway SHALL refuse a request that does not match the selected mode.
 - A persisted vault SHALL be encrypted and authenticated with a key stored in the operating system keystore: the Keychain on macOS, the Secret Service on Linux.
 - When no keystore is available, the gateway SHALL keep vaults in memory only and SHALL say so at startup.
 - Vault files SHALL be private to the user.
 - Sessions idle longer than the retention period SHALL be deleted, and the user SHALL be able to delete sessions on demand.
 - A vault that fails authentication SHALL be refused, not used.
+- On normal shutdown the gateway SHALL drain and flush pending vault writes. It SHALL report a failure with a nonzero exit status if the writer cannot finish.
 
 #### Scenario: Resume
 - **WHEN** an agent session is resumed after the gateway restarts

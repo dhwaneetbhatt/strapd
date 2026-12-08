@@ -144,11 +144,11 @@ impl Scanner<'_> {
 }
 
 fn has_control(bytes: &[u8]) -> bool {
-    let mut words = bytes.chunks_exact(8);
-    words.any(|word| {
-        let lanes = u64::from_ne_bytes(word.try_into().unwrap());
+    let (words, tail) = bytes.as_chunks::<8>();
+    words.iter().any(|word| {
+        let lanes = u64::from_ne_bytes(*word);
         (lanes.wrapping_sub(0x2020_2020_2020_2020) & !lanes & 0x8080_8080_8080_8080) != 0
-    }) || words.remainder().iter().any(|byte| *byte < 0x20)
+    }) || tail.iter().any(|byte| *byte < 0x20)
 }
 
 impl Node {

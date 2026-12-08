@@ -54,7 +54,8 @@ impl Vault {
             .checked_mul(5)
             .and_then(|size| size.checked_add(4))
             .ok_or(INVALID)?;
-        for reservation in bytes.get(4..start).ok_or(INVALID)?.chunks_exact(5) {
+        let (encoded_reservations, _) = bytes.get(4..start).ok_or(INVALID)?.as_chunks::<5>();
+        for reservation in encoded_reservations {
             let kind = reservation[0];
             let ordinal = read_u32(reservation, 1).ok_or(INVALID)?;
             if kind as usize >= self.kinds.len() || ordinal == 0 {

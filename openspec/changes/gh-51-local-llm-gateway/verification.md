@@ -115,3 +115,9 @@ The release wrapper passed loopback smoke tests with installed clients and synth
 | Claude Code | 457 ms |
 
 These single-run timings include process startup and client work. The smoke test also confirmed that a Codex routing override exits before any request and that a mock HTTP 400 produces a status-only gateway diagnostic. A fresh correctness review found additional cases in managed Codex routing, replayed web-search URLs, and install-key locking across state directories. Regression tests cover the policy parser and web-search URLs. Install-key initialization now uses one lock across state directories.
+
+## Pull request review
+
+The first hosted CI run failed on a newer Clippy rule for fixed-size slice iteration. The Windows vault job passed. The follow-up uses fixed-size arrays and updates the locked serde_json version to 1.0.157.
+
+Gateway regression tests check idle connection cleanup, rejection of mixed session identity, valid Codex prompts, and an error from a failed vault write during shutdown. The release wrapper still sends tokenized requests and restores values with both installed clients against a local mock.

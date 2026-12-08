@@ -10,7 +10,11 @@ use hyper_util::rt::TokioIo;
 use serde_json::json;
 use tokio::{net::TcpListener, sync::oneshot};
 
-use crate::{protocol::Provider, proxy::Proxy, registry::Registry};
+use crate::{
+    protocol::Provider,
+    proxy::{HEADER_TIMEOUT, Proxy},
+    registry::{Registry, SessionMode},
+};
 
 #[tokio::test]
 async fn messages_route_splices_history_and_rejects_bad_requests() {
@@ -39,7 +43,13 @@ async fn messages_route_splices_history_and_rejects_bad_requests() {
         r#"{"messages":[{"content":[{"type":"thinking","type":"text","text":"password=FixturePass418"}]}]}"#,
         "{\"messages\":[],",
     ] {
-        let response = client.post(&path).body(invalid).send().await.unwrap();
+        let response = client
+            .post(&path)
+            .header("x-claude-code-session-id", "test")
+            .body(invalid)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert!(!response.text().await.unwrap().contains("FixturePass418"));
     }
@@ -60,6 +70,7 @@ async fn messages_route_splices_history_and_rejects_bad_requests() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let response = client
         .post(format!("{path}?redirect=1"))
+        .header("x-claude-code-session-id", "test")
         .body(raw)
         .send()
         .await
@@ -76,6 +87,84 @@ async fn messages_route_splices_history_and_rejects_bad_requests() {
     assert_eq!(
         *requests.lock().unwrap(),
         [expected.clone(), expected.clone(), expected]
+    );
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    mock.abort();
+}
+
+#[tokio::test]
+async fn tokenized_requests_cannot_switch_session_modes() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let (upstream, mock) = mock(requests.clone()).await;
+    let client = reqwest::Client::new();
+    for mode in [
+        SessionMode::Header,
+        SessionMode::Process,
+        SessionMode::Project("test-project".into()),
+    ] {
+        let use_header = matches!(mode, SessionMode::Header);
+        let (base, stop, server) = start_gateway(Provider::Anthropic, &upstream, mode).await;
+        let messages = r#"{"messages":[{"content":"password=FixturePass418"}]}"#;
+        let history = r#"{"messages":[{"content":"Use FixturePass418"}]}"#;
+        for (path, body, add_header, expected) in [
+            ("/v1/messages", messages, use_header, StatusCode::OK),
+            (
+                "/v1/messages/count_tokens",
+                history,
+                !use_header,
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                "/v1/messages/count_tokens",
+                history,
+                use_header,
+                StatusCode::OK,
+            ),
+        ] {
+            let mut request = client.post(format!("{base}{path}")).body(body);
+            if add_header {
+                request = request.header("x-claude-code-session-id", "test");
+            }
+            assert_eq!(request.send().await.unwrap().status(), expected);
+        }
+        stop.send(()).unwrap();
+        server.await.unwrap().unwrap();
+    }
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 6);
+    assert!(requests.iter().all(|body| body.contains("[PASSWORD_1]")));
+    assert!(requests.iter().all(|body| !body.contains("FixturePass418")));
+    mock.abort();
+}
+
+#[tokio::test]
+async fn idle_client_connection_closes_without_stopping_gateway() {
+    use std::time::Duration;
+    use tokio::{io::AsyncReadExt, net::TcpStream, time::timeout};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let (upstream, mock) = mock(requests).await;
+    let (base, stop, server) = gateway(Provider::Anthropic, &upstream).await;
+    let url = reqwest::Url::parse(&base).unwrap();
+    let mut socket = TcpStream::connect(("127.0.0.1", url.port().unwrap()))
+        .await
+        .unwrap();
+    let mut reply = Vec::new();
+    timeout(
+        HEADER_TIMEOUT + Duration::from_secs(2),
+        socket.read_to_end(&mut reply),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(reply.is_empty() || reply.starts_with(b"HTTP/1.1 408"));
+    assert_eq!(
+        reqwest::get(format!("{base}/models"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
     );
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
@@ -154,8 +243,19 @@ pub(super) async fn gateway(
     oneshot::Sender<()>,
     tokio::task::JoinHandle<std::io::Result<()>>,
 ) {
-    let proxy =
-        Arc::new(Proxy::new(provider, upstream, Registry::new(None, None).unwrap()).unwrap());
+    start_gateway(provider, upstream, SessionMode::Header).await
+}
+
+async fn start_gateway(
+    provider: Provider,
+    upstream: &str,
+    mode: SessionMode,
+) -> (
+    String,
+    oneshot::Sender<()>,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+) {
+    let proxy = Proxy::new(provider, upstream, Registry::new(None, mode).unwrap()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = proxy.base_url(&listener).unwrap();
     let (stop, shutdown) = oneshot::channel();

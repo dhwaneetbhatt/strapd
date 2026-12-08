@@ -5,7 +5,6 @@ use std::{
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{ExitCode, Stdio},
-    sync::Arc,
     time::Duration,
 };
 
@@ -21,7 +20,7 @@ use tokio::{
 use crate::{
     protocol::Provider,
     proxy::Proxy,
-    registry::Registry,
+    registry::{Registry, SessionMode, project_key},
     store::{self, Store},
 };
 
@@ -38,11 +37,17 @@ struct Args {
 enum Action {
     /// Run one coding agent through the gateway.
     Run {
+        /// Use a project vault for a client that sends no session identifier.
+        #[arg(long)]
+        without_session_id: bool,
         #[arg(last = true, required = true, num_args = 1..)]
         agent: Vec<OsString>,
     },
     /// Print a loopback base URL and listen until interrupted.
     Serve {
+        /// Use one in-memory vault for a client that sends no session identifier.
+        #[arg(long)]
+        without_session_id: bool,
         #[arg(long, value_enum, default_value = "claude")]
         provider: Agent,
         #[arg(long)]
@@ -217,22 +222,43 @@ fn has_macos_managed_config() -> bool {
 }
 
 fn validate_codex_args(arguments: &[OsString]) -> Result<(), Error> {
-    let mut arguments = arguments.iter();
+    let error = "Codex argument conflicts with gateway routing";
+    let mut arguments = arguments.iter().peekable();
+    let mut root = true;
+    let mut images = false;
     while let Some(arg) = arguments.next() {
+        // Codex treats a single dash as the prompt or stdin, not an option.
         let arg = arg.to_string_lossy();
         if arg == "--" {
             break;
         }
+        if !arg.starts_with('-') || arg == "-" {
+            if root && !images {
+                if matches!(
+                    arg.as_ref(),
+                    "cloud" | "app" | "app-server" | "remote-control" | "exec-server" | "queue"
+                ) {
+                    return Err(error);
+                }
+                root = !matches!(arg.as_ref(), "exec" | "e" | "review" | "resume" | "fork");
+            }
+            continue;
+        }
         let (flag, value) = arg
             .split_once('=')
             .map_or((arg.as_ref(), None), |(flag, value)| (flag, Some(value)));
+        images = root && value.is_none() && matches!(flag, "--image" | "-i");
         if flag == "--enable" {
-            let feature = value.or_else(|| arguments.next().and_then(|arg| arg.to_str()));
+            let feature = value.or_else(|| {
+                arguments
+                    .next_if(|arg| !arg.as_encoded_bytes().starts_with(b"-"))
+                    .and_then(|arg| arg.to_str())
+            });
             if matches!(
                 feature,
                 Some("tui_multi_backend" | "enable_request_compression")
             ) {
-                return Err("Codex argument conflicts with gateway routing");
+                return Err(error);
             }
             continue;
         }
@@ -248,15 +274,27 @@ fn validate_codex_args(arguments: &[OsString]) -> Result<(), Error> {
                     | "--oss"
                     | "--local-provider"
                     | "--cloud"
-                    | "cloud"
-                    | "app"
-                    | "app-server"
-                    | "remote-control"
-                    | "exec-server"
-                    | "queue"
             )
         {
-            return Err("Codex argument conflicts with gateway routing");
+            return Err(error);
+        }
+        if root
+            && value.is_none()
+            && matches!(
+                flag,
+                "-a" | "-C"
+                    | "-m"
+                    | "-s"
+                    | "--add-dir"
+                    | "--ask-for-approval"
+                    | "--cd"
+                    | "--disable"
+                    | "--env"
+                    | "--model"
+                    | "--sandbox"
+            )
+        {
+            arguments.next_if(|arg| !arg.as_encoded_bytes().starts_with(b"-"));
         }
     }
     Ok(())
@@ -351,12 +389,20 @@ async fn execute(action: Action) -> Result<ExitCode, Error> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Action::Run { agent } => {
+        Action::Run {
+            agent,
+            without_session_id,
+        } => {
             let (program, arguments) = agent.split_first().ok_or("missing agent")?;
             let agent = Agent::from_program(program)?;
-            let workdir = std::env::current_dir()
-                .and_then(|path| path.canonicalize())
-                .map_err(|_| "project directory unavailable")?;
+            let mode = if without_session_id {
+                let workdir = std::env::current_dir()
+                    .and_then(|path| path.canonicalize())
+                    .map_err(|_| "project directory unavailable")?;
+                SessionMode::Project(project_key(agent.provider(), &workdir))
+            } else {
+                SessionMode::Header
+            };
             harden()?;
             let codex_auth = match agent {
                 Agent::Claude => None,
@@ -367,7 +413,7 @@ async fn execute(action: Action) -> Result<ExitCode, Error> {
                 }
             };
             let api_key = codex_auth.is_some_and(|auth| auth != CodexAuth::ChatGpt);
-            let (proxy, listener) = listen(agent, &agent.upstream(api_key), Some(workdir)).await?;
+            let (proxy, listener) = listen(agent, &agent.upstream(api_key), mode).await?;
             let base = proxy
                 .base_url(&listener)
                 .map_err(|_| "listener address unavailable")?;
@@ -435,11 +481,20 @@ async fn execute(action: Action) -> Result<ExitCode, Error> {
                 .unwrap_or(1);
             Ok(ExitCode::from(code as u8))
         }
-        Action::Serve { provider, upstream } => {
+        Action::Serve {
+            provider,
+            upstream,
+            without_session_id,
+        } => {
             let api_key = openai_api_key_set();
             harden()?;
             let target = upstream.unwrap_or_else(|| provider.upstream(api_key));
-            let (proxy, listener) = listen(provider, &target, None).await?;
+            let mode = if without_session_id {
+                SessionMode::Process
+            } else {
+                SessionMode::Header
+            };
+            let (proxy, listener) = listen(provider, &target, mode).await?;
             let base = proxy
                 .base_url(&listener)
                 .map_err(|_| "listener address unavailable")?;
@@ -467,9 +522,23 @@ async fn execute(action: Action) -> Result<ExitCode, Error> {
 async fn listen(
     agent: Agent,
     upstream: &str,
-    project: Option<PathBuf>,
-) -> Result<(Arc<Proxy>, TcpListener), Error> {
-    let store = match store::directory().and_then(|directory| {
+    mode: SessionMode,
+) -> Result<(Proxy, TcpListener), Error> {
+    let store = if matches!(mode, SessionMode::Process) {
+        None
+    } else {
+        persistent_store()
+    };
+    let registry = Registry::new(store, mode)?;
+    let proxy = Proxy::new(agent.provider(), upstream, registry)?;
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| "loopback bind failed")?;
+    Ok((proxy, listener))
+}
+
+fn persistent_store() -> Option<Store> {
+    match store::directory().and_then(|directory| {
         let mut key = store::install_key()?;
         let store = Store::new(directory, &key);
         key.fill(0);
@@ -480,16 +549,7 @@ async fn listen(
             eprintln!("strapd-gateway: keystore unavailable, using in-memory session vaults");
             None
         }
-    };
-    let registry = Registry::new(
-        store,
-        project.map(|path| crate::registry::project_key(agent.provider(), &path)),
-    )?;
-    let proxy = Arc::new(Proxy::new(agent.provider(), upstream, registry)?);
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .map_err(|_| "loopback bind failed")?;
-    Ok((proxy, listener))
+    }
 }
 
 fn harden() -> Result<(), Error> {

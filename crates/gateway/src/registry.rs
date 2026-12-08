@@ -20,16 +20,22 @@ struct SessionState {
     log: Option<Log>,
 }
 
+pub enum SessionMode {
+    Header,
+    Project(String),
+    Process,
+}
+
 pub struct Registry {
     writer: Option<Writer>,
     store: Option<Store>,
     sessions: Mutex<HashMap<String, (Instant, SharedSession)>>,
     key: [u8; 32],
-    project: Option<String>,
+    mode: SessionMode,
 }
 
 impl Registry {
-    pub fn new(store: Option<Store>, project: Option<String>) -> Result<Self, Error> {
+    pub fn new(store: Option<Store>, mode: SessionMode) -> Result<Self, Error> {
         let writer = store.as_ref().map(|_| Writer::new()).transpose()?;
         let mut key = [0; 32];
         getrandom::fill(&mut key).map_err(|_| "entropy unavailable")?;
@@ -38,7 +44,7 @@ impl Registry {
             store,
             sessions: Mutex::default(),
             key,
-            project,
+            mode,
         })
     }
 
@@ -78,11 +84,19 @@ impl Registry {
         Ok(())
     }
 
+    pub fn shutdown(&mut self) -> Result<(), Error> {
+        self.writer.as_mut().map_or(Ok(()), Writer::finish)
+    }
+
     fn session(&self, id: Option<&str>, provider: Provider) -> Result<SharedSession, Error> {
         let namespace = provider_namespace(provider);
-        let key = id
-            .map(|id| session_key(provider, id))
-            .or_else(|| self.project.clone());
+        let key = match (&self.mode, id) {
+            (SessionMode::Header, Some(id)) => Some(session_key(provider, id)),
+            (SessionMode::Header, None) => return Err("missing session identifier"),
+            (SessionMode::Project(project), None) => Some(project.clone()),
+            (SessionMode::Process, None) => None,
+            (_, Some(_)) => return Err("session identifier is not allowed in headerless mode"),
+        };
         let mut sessions = self.sessions.lock().map_err(|_| "session unavailable")?;
         let index = key.as_deref().unwrap_or(namespace);
         if let Some((used, session)) = sessions.get_mut(index) {
