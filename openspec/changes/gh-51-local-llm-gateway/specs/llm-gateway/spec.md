@@ -45,6 +45,7 @@ The gateway SHALL restore every vault token in a response, for all categories, s
 - A token split across streamed events SHALL be held only until it is complete. Any held text SHALL be emitted before its content block ends.
 - An event that contains no token text and no held text SHALL be forwarded byte-for-byte.
 - Non-streamed responses SHALL be restored to the same result as the equivalent stream.
+- The gateway SHALL bound restored output for each buffered response and each streamed event, including JSON escaping. It SHALL reject output that would exceed the size limit.
 
 #### Scenario: Model writes a secret into a file
 - **WHEN** the model streams a file-write tool call whose content contains `[PASSWORD_1]`, split across two events

@@ -180,6 +180,60 @@ fn responses_restores_subagent_text_and_keeps_encrypted_content() {
 }
 
 #[test]
+fn response_limits_include_json_escaping_and_stream_framing() {
+    let mut vault = Vault::default();
+    let fixture = r"fixture\path\for\testing".repeat(16);
+    tokenize(&format!("password='{fixture}'"), Selection::ALL, &mut vault).unwrap();
+    let bytes = vault.to_bytes().unwrap();
+    let view = VaultView::new(&bytes).unwrap();
+    let body = json!({"output":[{"type":"function_call","arguments":
+        r#"{"path":"[PASSWORD_1]"}"#}]})
+    .to_string();
+    let restored = response::restore_body(Provider::Responses, &body, &view).unwrap();
+    assert!(restored.len() > body.len());
+    assert_eq!(
+        response::restore_body_with_limit(Provider::Responses, &body, &view, restored.len()),
+        Ok(restored.clone())
+    );
+    assert_eq!(
+        response::restore_body_with_limit(Provider::Responses, &body, &view, restored.len() - 1),
+        Err("restored response too large")
+    );
+
+    let frame = format!(
+        "data: {}\n\n",
+        json!({"type":"response.output_text.delta",
+        "output_index":0,"delta":"[PASSWORD_1]"})
+    );
+    let mut stream = Stream::with_limit(Provider::Responses, frame.len());
+    assert_eq!(
+        stream.event(&frame, &view),
+        Err("restored response too large")
+    );
+    let mut stream = Stream::new(Provider::Responses);
+    assert!(stream.event(&frame, &view).unwrap().len() > frame.len());
+}
+
+#[test]
+fn buffered_restore_shares_one_limit_across_content_blocks() {
+    let mut vault = Vault::default();
+    let fixture = "fixture-value-".repeat(16);
+    tokenize(&format!("password='{fixture}'"), Selection::ALL, &mut vault).unwrap();
+    let bytes = vault.to_bytes().unwrap();
+    let view = VaultView::new(&bytes).unwrap();
+    let body = json!({"content":[
+        {"type":"text","text":"[PASSWORD_1]"},
+        {"type":"text","text":"[PASSWORD_1]"}
+    ]})
+    .to_string();
+    assert_eq!(
+        response::restore_body_with_limit(Provider::Anthropic, &body, &view, fixture.len() + 100),
+        Err("restored response too large")
+    );
+    assert!(response::restore_body(Provider::Anthropic, &body, &view).is_ok());
+}
+
+#[test]
 fn unexpected_upstream_shapes_do_not_panic() {
     let vault = vault();
     let view = VaultView::new(&vault).unwrap();

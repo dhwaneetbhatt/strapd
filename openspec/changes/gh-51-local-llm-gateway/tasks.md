@@ -75,3 +75,4 @@
 - [x] 9.5 Report vault write and flush errors at shutdown.
 - [x] 9.6 Tokenize plaintext in Codex subagent messages and preserve encrypted parts and metadata.
 - [x] 9.7 Remove the inactive zbus dependency chain while preserving the Linux Secret Service backend.
+- [x] 9.8 Bound memory for restored responses and SSE events before allocating expanded output.

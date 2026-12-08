@@ -6,7 +6,7 @@ mod state;
 pub(crate) mod token;
 mod vault;
 
-pub use restore::{Escape, Restorer, detokenize, detokenize_chunk};
+pub use restore::{Escape, Restorer, detokenize, detokenize_chunk, try_detokenize_into};
 pub use state::VaultView;
 pub use vault::Vault;
 

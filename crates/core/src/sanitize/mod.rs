@@ -15,6 +15,7 @@ pub mod tokenization;
 
 pub use tokenization::{
     Escape, Restorer, Selection, Vault, VaultView, detokenize, detokenize_chunk, tokenize,
+    try_detokenize_into,
 };
 
 use std::borrow::Cow;

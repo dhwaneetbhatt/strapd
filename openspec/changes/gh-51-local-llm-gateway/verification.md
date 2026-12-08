@@ -125,3 +125,5 @@ Gateway regression tests check idle connection cleanup, rejection of mixed sessi
 A Codex 0.174.0 session failed when it first sent an `agent_message` from a subagent. The request and response tests use synthetic equivalents. They verify that the gateway tokenizes plaintext parts, preserves encrypted parts and metadata, and rejects unknown part types before forwarding.
 
 The Linux dependency tree confirms that the gateway still builds the synchronous D-Bus Secret Service backend with encryption and vendoring. Enabling those features on that backend removes the inactive zbus dependency chain from the lockfile.
+
+The gateway limits each restored response or SSE event to 64 MiB. The limit applies during restoration and final JSON serialization. Synthetic tests verify one budget across content blocks and the exact serialized boundary for nested arguments.

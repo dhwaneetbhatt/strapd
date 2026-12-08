@@ -1,3 +1,5 @@
+use std::fmt;
+
 use strapd_core::sanitize::{Escape, Restorer, Selection, VaultView};
 
 #[derive(Clone, Copy)]
@@ -27,7 +29,12 @@ impl Default for Arguments {
 }
 
 impl Arguments {
-    pub fn push(&mut self, input: &str, vault: &VaultView<'_>, output: &mut String) {
+    pub fn push(
+        &mut self,
+        input: &str,
+        vault: &VaultView<'_>,
+        output: &mut impl fmt::Write,
+    ) -> fmt::Result {
         let mut cursor = 0;
         while cursor < input.len() {
             let remaining = &input[cursor..];
@@ -37,7 +44,7 @@ impl Arguments {
                     self.escape.push(byte);
                     cursor += byte.len_utf8();
                     if !self.escape.starts_with("\\u") || self.escape.len() >= 6 {
-                        self.emit_escape(is_key, vault, output);
+                        self.emit_escape(is_key, vault, output)?;
                     }
                     continue;
                 }
@@ -45,15 +52,15 @@ impl Arguments {
                     memchr::memchr2(b'"', b'\\', remaining.as_bytes()).unwrap_or(remaining.len());
                 let text = &remaining[..delimiter];
                 if is_key {
-                    output.push_str(text);
+                    output.write_str(text)?;
                 } else {
-                    self.restorer.push(vault, text, output);
+                    self.restorer.try_push(vault, text, output)?;
                 }
                 cursor += delimiter;
                 match remaining.as_bytes().get(delimiter) {
                     Some(b'"') => {
-                        self.restorer.finish(output);
-                        output.push('"');
+                        self.restorer.try_finish(output)?;
+                        output.write_char('"')?;
                         self.string = None;
                         self.expecting_key = false;
                         cursor += 1;
@@ -87,18 +94,24 @@ impl Arguments {
                     ':' => self.expecting_key = false,
                     _ => {}
                 }
-                output.push(character);
+                output.write_char(character)?;
                 cursor += character.len_utf8();
             }
         }
+        Ok(())
     }
 
-    pub fn finish(&mut self, output: &mut String) {
-        self.restorer.finish(output);
-        output.push_str(&std::mem::take(&mut self.escape));
+    pub fn finish(&mut self, output: &mut impl fmt::Write) -> fmt::Result {
+        self.restorer.try_finish(output)?;
+        output.write_str(&std::mem::take(&mut self.escape))
     }
 
-    fn emit_escape(&mut self, is_key: bool, vault: &VaultView<'_>, output: &mut String) {
+    fn emit_escape(
+        &mut self,
+        is_key: bool,
+        vault: &VaultView<'_>,
+        output: &mut impl fmt::Write,
+    ) -> fmt::Result {
         let ascii = self
             .escape
             .strip_prefix("\\u")
@@ -109,11 +122,12 @@ impl Arguments {
         {
             let bytes = [ascii];
             let text = std::str::from_utf8(&bytes).expect("ASCII token syntax");
-            self.restorer.push(vault, text, output);
+            self.restorer.try_push(vault, text, output)?;
         } else {
-            self.restorer.finish(output);
-            output.push_str(&self.escape);
+            self.restorer.try_finish(output)?;
+            output.write_str(&self.escape)?;
         }
         self.escape.clear();
+        Ok(())
     }
 }

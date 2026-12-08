@@ -281,11 +281,8 @@ pub fn edit_arguments<'a>(
     input: &'a str,
     mut edit: impl FnMut(&str) -> Result<Option<String>, Error>,
 ) -> Result<Cow<'a, str>, Error> {
-    let tree = Node::parse(input)?;
-    let mut leaves = Vec::new();
-    value_strings(&tree, &mut leaves);
     let mut changes = Vec::new();
-    for leaf in leaves {
+    for leaf in argument_strings(input)? {
         let raw = &input[leaf.range.clone()];
         let value = json::decoded(raw)?;
         if let Some(changed) = edit(&value)? {
@@ -296,4 +293,11 @@ pub fn edit_arguments<'a>(
         }
     }
     Ok(json::splice(input, changes))
+}
+
+pub(super) fn argument_strings(input: &str) -> Result<Vec<Leaf>, Error> {
+    let tree = Node::parse(input)?;
+    let mut leaves = Vec::new();
+    value_strings(&tree, &mut leaves);
+    Ok(leaves)
 }

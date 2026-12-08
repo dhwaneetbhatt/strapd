@@ -367,18 +367,24 @@ fn stream_response(mut upstream: reqwest::Response, snapshot: Vec<u8>, provider:
         let mut restore = response::Stream::new(provider);
         let mut buffer = BytesMut::new();
         while let Some(chunk) = upstream.chunk().await.map_err(|_| io::Error::other("upstream stream failed"))? {
-            buffer.extend_from_slice(&chunk);
-            while let Some(end) = response::frame_end(&buffer) {
-                let frame = buffer.split_to(end).freeze();
-                let text = std::str::from_utf8(&frame).map_err(|_| io::Error::other("invalid upstream UTF-8"))?;
-                let output = restore.event(text, &view).map_err(io::Error::other)?;
-                yield Frame::data(match output {
-                    std::borrow::Cow::Borrowed(_) => frame,
-                    std::borrow::Cow::Owned(output) => Bytes::from(output),
-                });
-            }
-            if buffer.len() > MAX_BODY {
-                Err(io::Error::other("upstream event too large"))?;
+            let mut remaining = chunk.as_ref();
+            while !remaining.is_empty() {
+                let available = (MAX_BODY - buffer.len()).min(remaining.len());
+                if available == 0 {
+                    Err(io::Error::other("upstream event too large"))?;
+                }
+                let (part, rest) = remaining.split_at(available);
+                buffer.extend_from_slice(part);
+                remaining = rest;
+                while let Some(end) = response::frame_end(&buffer) {
+                    let frame = buffer.split_to(end).freeze();
+                    let text = std::str::from_utf8(&frame).map_err(|_| io::Error::other("invalid upstream UTF-8"))?;
+                    let output = restore.event(text, &view).map_err(io::Error::other)?;
+                    yield Frame::data(match output {
+                        std::borrow::Cow::Borrowed(_) => frame,
+                        std::borrow::Cow::Owned(output) => Bytes::from(output),
+                    });
+                }
             }
         }
         if !buffer.is_empty() {
