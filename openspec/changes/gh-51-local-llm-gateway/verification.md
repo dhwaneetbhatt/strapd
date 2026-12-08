@@ -131,3 +131,5 @@ The gateway limits each restored response or SSE event to 64 MiB. The limit appl
 The loopback tests verify that an incomplete request body times out and that a full listener refuses extra connections and recovers when a slot opens. A hosted pruning test found that a vault could stay locked after its owner closed the file. The regression keeps a duplicate descriptor open and verifies that dropping the vault releases its lock.
 
 Hosted coverage generated a password that also matched the PAN detector. The known-password boundary property now selects password redaction only. The other tests continue to exercise detector overlap.
+
+The stream tests cover 256 active blocks, reuse after a block completes, and the 128-container tool argument limit across event boundaries.

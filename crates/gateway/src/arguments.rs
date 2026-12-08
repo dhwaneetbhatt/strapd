@@ -2,6 +2,17 @@ use std::fmt;
 
 use strapd_core::sanitize::{Escape, Restorer, Selection, VaultView};
 
+pub enum Error {
+    Depth,
+    Output,
+}
+
+impl From<fmt::Error> for Error {
+    fn from(_: fmt::Error) -> Self {
+        Self::Output
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Container {
     Object,
@@ -34,7 +45,7 @@ impl Arguments {
         input: &str,
         vault: &VaultView<'_>,
         output: &mut impl fmt::Write,
-    ) -> fmt::Result {
+    ) -> Result<(), Error> {
         let mut cursor = 0;
         while cursor < input.len() {
             let remaining = &input[cursor..];
@@ -75,13 +86,16 @@ impl Arguments {
                 let character = remaining.chars().next().expect("input remains");
                 match character {
                     '"' => self.string = Some(self.expecting_key),
-                    '{' => {
-                        self.containers.push(Container::Object);
-                        self.expecting_key = true;
-                    }
-                    '[' => {
-                        self.containers.push(Container::Other);
-                        self.expecting_key = false;
+                    '{' | '[' => {
+                        if self.containers.len() == crate::json::MAX_DEPTH {
+                            return Err(Error::Depth);
+                        }
+                        self.expecting_key = character == '{';
+                        self.containers.push(if self.expecting_key {
+                            Container::Object
+                        } else {
+                            Container::Other
+                        });
                     }
                     '}' | ']' => {
                         self.containers.pop();

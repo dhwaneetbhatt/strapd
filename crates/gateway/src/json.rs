@@ -5,6 +5,7 @@ use memchr::memchr2;
 use serde_json::value::RawValue;
 
 pub type Error = &'static str;
+pub(super) const MAX_DEPTH: usize = 128;
 const INVALID: Error = "malformed JSON";
 
 pub struct Node {
@@ -64,10 +65,10 @@ impl Scanner<'_> {
     }
 
     fn value(&mut self, depth: usize) -> Result<Node, Error> {
-        if depth == 128 {
+        let first = self.peek();
+        if depth == MAX_DEPTH && matches!(first, b'{' | b'[') {
             return Err(INVALID);
         }
-        let first = self.peek();
         let start = self.at;
         let kind = match first {
             b'"' => {

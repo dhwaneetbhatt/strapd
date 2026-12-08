@@ -244,3 +244,67 @@ fn unexpected_upstream_shapes_do_not_panic() {
         "data: {\"type\":\"response.completed\",\"response\":123,\"ignored\":\"[PASSWORD_1]\"}\n\n";
     assert_eq!(stream.event(event, &view).unwrap(), event);
 }
+
+#[test]
+fn active_tool_blocks_release_capacity_on_completion() {
+    let vault = vault();
+    let view = VaultView::new(&vault).unwrap();
+    let mut stream = Stream::new(Provider::Responses);
+    let frame = |index, part: &str| {
+        format!(
+            "data: {}\n\n",
+            json!({
+                "type":"response.function_call_arguments.delta","output_index":index,"delta":part
+            })
+        )
+    };
+    for index in 0..response::MAX_BLOCKS {
+        stream.event(&frame(index, "{"), &view).unwrap();
+    }
+    let complete_text = format!(
+        "data: {}\n\n",
+        json!({"type":"response.output_text.delta",
+        "output_index":response::MAX_BLOCKS,"delta":"[PASSWORD_1]"})
+    );
+    let restored = stream.event(&complete_text, &view).unwrap();
+    assert_eq!(data(&restored).next().unwrap()["delta"], "fixture\\value");
+    let extra = frame(response::MAX_BLOCKS, "{}");
+    assert_eq!(
+        stream.event(&extra, &view),
+        Err("too many active upstream content blocks")
+    );
+    stream.event(&frame(0, "}"), &view).unwrap();
+    stream.event("data: {\"type\":\"response.function_call_arguments.done\",\"output_index\":0,\"arguments\":\"{}\"}\n\n", &view).unwrap();
+    assert_eq!(stream.event(&extra, &view).unwrap(), extra);
+}
+
+#[test]
+fn streamed_argument_depth_counts_across_events() {
+    let vault = vault();
+    let view = VaultView::new(&vault).unwrap();
+    let frame = |part: &str| {
+        format!(
+            "data: {}\n\n",
+            json!({"type":"content_block_delta","index":0,
+        "delta":{"type":"input_json_delta","partial_json":part}})
+        )
+    };
+    let open = frame(&"[".repeat(crate::json::MAX_DEPTH));
+    let close = frame(&"]".repeat(crate::json::MAX_DEPTH));
+    let mut stream = Stream::new(Provider::Anthropic);
+    let leaf = frame("true");
+    let nested = format!(
+        "{}true{}",
+        "[".repeat(crate::json::MAX_DEPTH),
+        "]".repeat(crate::json::MAX_DEPTH)
+    );
+    assert!(crate::json::Node::parse(&nested).is_ok());
+    assert!(crate::json::Node::parse(&format!("[{nested}]")).is_err());
+    for part in [&open, &leaf, &close, &open] {
+        assert_eq!(stream.event(part, &view).unwrap(), part.as_str());
+    }
+    assert_eq!(
+        stream.event(&frame("{}"), &view),
+        Err("upstream tool arguments nested too deeply")
+    );
+}

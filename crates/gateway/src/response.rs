@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     fmt,
     io::{self, Write},
 };
@@ -9,13 +9,14 @@ use serde_json::{Value, json};
 use strapd_core::sanitize::{Escape, Restorer, Selection, VaultView, try_detokenize_into};
 
 use crate::{
-    arguments::Arguments,
+    arguments::{self, Arguments},
     json::decoded,
     protocol::{self, Provider},
 };
 
 type Error = &'static str;
 type Index = (u64, u64);
+pub(super) const MAX_BLOCKS: usize = 256;
 const MAX_RESTORED: usize = 64 * 1024 * 1024;
 const TOO_LARGE: Error = "restored response too large";
 
@@ -95,10 +96,16 @@ impl Delta {
         output: &mut Output<'_>,
     ) -> Result<(), Error> {
         match self {
-            Self::Text(stream) => stream.try_push(vault, input, output),
-            Self::Arguments(stream) => stream.push(input, vault, output),
+            Self::Text(stream) => stream.try_push(vault, input, output).map_err(|_| TOO_LARGE),
+            Self::Arguments(stream) => {
+                stream
+                    .push(input, vault, output)
+                    .map_err(|error| match error {
+                        arguments::Error::Depth => "upstream tool arguments nested too deeply",
+                        arguments::Error::Output => TOO_LARGE,
+                    })
+            }
         }
-        .map_err(|_| TOO_LARGE)
     }
 
     fn finish(&mut self, output: &mut Output<'_>) -> Result<(), Error> {
@@ -306,20 +313,28 @@ impl Stream {
         restore: &mut Restoration<'_, '_>,
     ) -> Result<bool, Error> {
         let text = value.as_str().ok_or("missing upstream delta text")?;
-        if !arguments
-            && !self.blocks.contains_key(&key)
-            && memchr::memchr(b'[', text.as_bytes()).is_none()
-        {
-            return Ok(false);
-        }
-        let stream = self
-            .blocks
-            .entry(key)
-            .or_insert_with(|| Delta::new(arguments));
+        let full = self.blocks.len() >= MAX_BLOCKS;
         let mut output = Output::new(&mut restore.remaining);
-        stream.push(text, restore.vault, &mut output)?;
-        if matches!(stream, Delta::Text(text) if !text.has_carry()) {
-            self.blocks.remove(&key);
+        match self.blocks.entry(key) {
+            Entry::Occupied(mut entry) => {
+                entry.get_mut().push(text, restore.vault, &mut output)?;
+                if matches!(entry.get(), Delta::Text(text) if !text.has_carry()) {
+                    entry.remove();
+                }
+            }
+            Entry::Vacant(entry) => {
+                if !arguments && memchr::memchr(b'[', text.as_bytes()).is_none() {
+                    return Ok(false);
+                }
+                let mut stream = Delta::new(arguments);
+                stream.push(text, restore.vault, &mut output)?;
+                if !matches!(&stream, Delta::Text(text) if !text.has_carry()) {
+                    if full {
+                        return Err("too many active upstream content blocks");
+                    }
+                    entry.insert(stream);
+                }
+            }
         }
         Ok(replace(value, output.into_text()))
     }

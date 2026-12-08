@@ -78,3 +78,4 @@
 - [x] 9.8 Bound memory for restored responses and SSE events before allocating expanded output.
 - [x] 9.9 Time out request bodies, refuse excess connections, and release vault locks explicitly for pruning.
 - [x] 9.10 Isolate the known-password property from unrelated detectors that can match generated values.
+- [x] 9.11 Bound unfinished stream blocks and tool argument nesting across events.
