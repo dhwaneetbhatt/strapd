@@ -162,7 +162,9 @@ fn pruning_removes_expired_unlocked_sessions_only() {
             .unwrap();
     }
     assert_eq!(store.prune().unwrap(), 1);
+    let inherited = active.lock().unwrap().file.try_clone().unwrap();
     drop(active);
     assert_eq!(store.prune().unwrap(), 1);
+    drop(inherited);
     assert_eq!(fs::read_dir(directory).unwrap().count(), 0);
 }

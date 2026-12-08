@@ -127,3 +127,5 @@ A Codex 0.174.0 session failed when it first sent an `agent_message` from a suba
 The Linux dependency tree confirms that the gateway still builds the synchronous D-Bus Secret Service backend with encryption and vendoring. Enabling those features on that backend removes the inactive zbus dependency chain from the lockfile.
 
 The gateway limits each restored response or SSE event to 64 MiB. The limit applies during restoration and final JSON serialization. Synthetic tests verify one budget across content blocks and the exact serialized boundary for nested arguments.
+
+The loopback tests verify that an incomplete request body times out and that a full listener refuses extra connections and recovers when a slot opens. A hosted pruning test found that a vault could stay locked after its owner closed the file. The regression keeps a duplicate descriptor open and verifies that dropping the vault releases its lock.

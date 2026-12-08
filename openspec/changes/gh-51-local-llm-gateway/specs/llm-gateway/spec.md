@@ -6,7 +6,7 @@ Run coding agents through a local gateway that tokenizes secrets and PII in ever
 
 ### Requirement: Gateway accepts only its own local clients
 The gateway SHALL listen only on a loopback address. Each start SHALL generate a random secret path prefix of at least 128 bits. A request whose path does not begin with the prefix SHALL be rejected with HTTP 404, without being forwarded and without echoing the request.
-The gateway SHALL limit active connections, close clients that leave HTTP headers incomplete past the deadline, and keep running after transient accept errors.
+The gateway SHALL refuse connections beyond its active connection limit, enforce deadlines on HTTP headers and request bodies, and keep running after transient accept errors.
 
 #### Scenario: Request without the prefix
 - **WHEN** a local process sends `POST /v1/messages` to the gateway port without the secret prefix

@@ -12,7 +12,7 @@ use tokio::{net::TcpListener, sync::oneshot};
 
 use crate::{
     protocol::Provider,
-    proxy::{HEADER_TIMEOUT, Proxy},
+    proxy::{HEADER_TIMEOUT, Proxy, REQUEST_BODY_TIMEOUT},
     registry::{Registry, SessionMode},
 };
 
@@ -84,6 +84,7 @@ async fn messages_route_splices_history_and_rejects_bad_requests() {
         .unwrap();
     let response = client.post(without_prefix).body(raw).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.headers()["connection"], "close");
     assert_eq!(
         *requests.lock().unwrap(),
         [expected.clone(), expected.clone(), expected]
@@ -166,6 +167,110 @@ async fn idle_client_connection_closes_without_stopping_gateway() {
             .status(),
         StatusCode::OK
     );
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    mock.abort();
+}
+
+#[tokio::test]
+async fn a_full_listener_refuses_new_connections_and_recovers_capacity() {
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpStream,
+        time::timeout,
+    };
+
+    let (upstream, mock) = mock(Arc::new(Mutex::new(Vec::new()))).await;
+    let proxy = Proxy::new(
+        Provider::Anthropic,
+        &upstream,
+        Registry::new(None, SessionMode::Header).unwrap(),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let base = proxy.base_url(&listener).unwrap();
+    let (stop, shutdown) = oneshot::channel();
+    let server = tokio::spawn(proxy.serve_with_capacity(listener, shutdown, 1));
+    let url = reqwest::Url::parse(&base).unwrap();
+    let deadline = Duration::from_secs(5);
+
+    let mut existing = TcpStream::connect(address).await.unwrap();
+    let request = format!(
+        "GET {}/models HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        url.path()
+    );
+    existing.write_all(request.as_bytes()).await.unwrap();
+    let mut header = [0; 12];
+    timeout(deadline, existing.read_exact(&mut header))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&header, b"HTTP/1.1 200");
+
+    let mut excess = TcpStream::connect(address).await.unwrap();
+    let mut excess_reply = Vec::new();
+    timeout(deadline, excess.read_to_end(&mut excess_reply))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(excess_reply.is_empty());
+
+    existing.shutdown().await.unwrap();
+    timeout(deadline, existing.read_to_end(&mut Vec::new()))
+        .await
+        .unwrap()
+        .unwrap();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("{base}/models");
+    let reply = timeout(deadline, async {
+        loop {
+            if let Ok(reply) = client.get(&url).send().await {
+                break reply;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    mock.abort();
+}
+
+#[tokio::test]
+async fn incomplete_request_body_returns_a_timeout() {
+    use std::time::Duration;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpStream,
+        time::timeout,
+    };
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let (upstream, mock) = mock(requests.clone()).await;
+    let (base, stop, server) = gateway(Provider::Anthropic, &upstream).await;
+    let url = reqwest::Url::parse(&base).unwrap();
+    let mut socket = TcpStream::connect(("127.0.0.1", url.port().unwrap()))
+        .await
+        .unwrap();
+    let request = format!(
+        "POST {}/v1/messages HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\n\r\n{{",
+        url.path()
+    );
+    socket.write_all(request.as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    timeout(
+        REQUEST_BODY_TIMEOUT + Duration::from_secs(5),
+        socket.read_to_end(&mut response),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(response.starts_with(b"HTTP/1.1 408"));
+    assert!(requests.lock().unwrap().is_empty());
     stop.send(()).unwrap();
     server.await.unwrap().unwrap();
     mock.abort();

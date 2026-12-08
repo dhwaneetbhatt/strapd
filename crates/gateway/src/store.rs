@@ -89,6 +89,13 @@ pub struct EncryptedLog {
     sequence: u64,
 }
 
+impl Drop for EncryptedLog {
+    fn drop(&mut self) {
+        // A child can briefly inherit the descriptor during fork before exec closes it.
+        let _ = self.file.unlock();
+    }
+}
+
 impl EncryptedLog {
     fn aad(&self, length: u32) -> Vec<u8> {
         [

@@ -19,6 +19,7 @@ type Error = (StatusCode, &'static str);
 const MAX_BODY: usize = 32 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 pub(super) const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const REQUEST_BODY_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct Proxy {
     prefix: String,
@@ -77,6 +78,16 @@ impl Proxy {
         listener: TcpListener,
         stop: tokio::sync::oneshot::Receiver<()>,
     ) -> io::Result<()> {
+        self.serve_with_capacity(listener, stop, MAX_CONNECTIONS)
+            .await
+    }
+
+    pub(super) async fn serve_with_capacity(
+        self,
+        listener: TcpListener,
+        stop: tokio::sync::oneshot::Receiver<()>,
+        capacity: usize,
+    ) -> io::Result<()> {
         if !listener.local_addr()?.ip().is_loopback() {
             return Err(io::Error::other("gateway listener must be loopback"));
         }
@@ -93,7 +104,7 @@ impl Proxy {
                         eprintln!("strapd-gateway: session pruning failed");
                     }
                 }
-                next = listener.accept(), if connections.len() < MAX_CONNECTIONS => {
+                next = listener.accept() => {
                     let socket = match next {
                         Ok((socket, _)) => socket,
                         Err(error) if matches!(error.raw_os_error(), Some(libc::EBADF | libc::EINVAL | libc::ENOTSOCK)) => {
@@ -104,6 +115,12 @@ impl Proxy {
                             continue;
                         }
                     };
+                    if connections.len() == capacity {
+                        while connections.try_join_next().is_some() {}
+                        if connections.len() == capacity {
+                            continue;
+                        }
+                    }
                     let proxy = proxy.clone();
                     connections.spawn(async move {
                         let service = hyper::service::service_fn(|request| async {
@@ -150,16 +167,19 @@ impl Proxy {
             ));
         }
 
-        let body = Limited::new(incoming, MAX_BODY)
-            .collect()
-            .await
-            .map_err(|_| {
-                (
-                    StatusCode::BAD_REQUEST,
-                    "request body unavailable or too large",
-                )
-            })?
-            .to_bytes();
+        let body = tokio::time::timeout(
+            REQUEST_BODY_TIMEOUT,
+            Limited::new(incoming, MAX_BODY).collect(),
+        )
+        .await
+        .map_err(|_| (StatusCode::REQUEST_TIMEOUT, "request body timed out"))?
+        .map_err(|_| {
+            (
+                StatusCode::BAD_REQUEST,
+                "request body unavailable or too large",
+            )
+        })?
+        .to_bytes();
         let (body, snapshot) = if post {
             let input = std::str::from_utf8(&body)
                 .map_err(|_| (StatusCode::BAD_REQUEST, "invalid request UTF-8"))?;
@@ -302,6 +322,10 @@ impl Proxy {
         response.headers_mut().insert(
             header::CONTENT_TYPE,
             header::HeaderValue::from_static("application/json"),
+        );
+        response.headers_mut().insert(
+            header::CONNECTION,
+            header::HeaderValue::from_static("close"),
         );
         response
     }
