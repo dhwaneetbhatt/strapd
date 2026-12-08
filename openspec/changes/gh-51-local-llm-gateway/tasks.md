@@ -77,3 +77,4 @@
 - [x] 9.7 Remove the inactive zbus dependency chain while preserving the Linux Secret Service backend.
 - [x] 9.8 Bound memory for restored responses and SSE events before allocating expanded output.
 - [x] 9.9 Time out request bodies, refuse excess connections, and release vault locks explicitly for pruning.
+- [x] 9.10 Isolate the known-password property from unrelated detectors that can match generated values.

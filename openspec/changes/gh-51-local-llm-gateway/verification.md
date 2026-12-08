@@ -129,3 +129,5 @@ The Linux dependency tree confirms that the gateway still builds the synchronous
 The gateway limits each restored response or SSE event to 64 MiB. The limit applies during restoration and final JSON serialization. Synthetic tests verify one budget across content blocks and the exact serialized boundary for nested arguments.
 
 The loopback tests verify that an incomplete request body times out and that a full listener refuses extra connections and recovers when a slot opens. A hosted pruning test found that a vault could stay locked after its owner closed the file. The regression keeps a duplicate descriptor open and verifies that dropping the vault releases its lock.
+
+Hosted coverage generated a password that also matched the PAN detector. The known-password boundary property now selects password redaction only. The other tests continue to exercise detector overlap.

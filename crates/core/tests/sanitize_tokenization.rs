@@ -267,17 +267,22 @@ proptest! {
     fn p13_new_and_previously_known_values_round_trip(
         value in alnum(8..=24).prop_filter("ordinary password", |s| s.bytes().any(|b| b.is_ascii_alphabetic())),
     ) {
+        // Generated passwords can also match independent PII detectors.
+        let selection = Selection {
+            secrets: Categories::only(sanitize::Category::Passwords),
+            pii: pii::Categories::NONE,
+        };
         let mut vault = Vault::default();
         let initial = format!("password={value}\nrepeat ({value})");
-        prop_assert_eq!(tokenize(&initial, Selection::ALL, &mut vault).unwrap(),
+        prop_assert_eq!(tokenize(&initial, selection, &mut vault).unwrap(),
             "password=[PASSWORD_1]\nrepeat ([PASSWORD_1])");
 
         let later = format!("after compaction: {value}; leave {value}é and 9{value}");
-        let rendered = tokenize(&later, Selection::ALL, &mut vault).unwrap();
+        let rendered = tokenize(&later, selection, &mut vault).unwrap();
         prop_assert_eq!(rendered.as_ref(), later.replacen(&value, "[PASSWORD_1]", 1));
         let bytes = vault.to_bytes().unwrap();
         let view = VaultView::new(&bytes).unwrap();
-        prop_assert_eq!(detokenize(&rendered, &view, Selection::ALL, Escape::None), later.as_str());
+        prop_assert_eq!(detokenize(&rendered, &view, selection, Escape::None), later.as_str());
     }
 
     /// P7: re-deriving a vault from the same history is deterministic.
