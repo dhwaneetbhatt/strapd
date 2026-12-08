@@ -235,6 +235,38 @@ async fn responses_replays_search_and_refusal_and_reserves_literals_before_token
     mock.abort();
 }
 
+#[tokio::test]
+async fn responses_tokenizes_subagent_text_and_preserves_opaque_content() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let (upstream, mock) = mock(requests.clone()).await;
+    let (base, stop, server) = gateway(Provider::Responses, &upstream).await;
+    let raw = r#"{"input":[{"type":"agent_message","id":"amsg_fixture","author":"agent-one","recipient":"agent-two","content":[{"type":"input_text","text":"password=FixturePass418"},{"type":"encrypted_content","encrypted_content":"sealed\u0020password=OpaqueFixture841"}],"internal_chat_message_metadata_passthrough":{"turn_id":"turn_fixture","content_item_metadata":[{"provenance":{"type":"tool","namespace":"fixture"}}]}}]}"#;
+    let client = reqwest::Client::new();
+    let submit = |body: String| {
+        client
+            .post(format!("{base}/responses"))
+            .header("session-id", "subagent-fixture")
+            .body(body)
+    };
+    let response = submit(raw.to_owned()).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.text().await.unwrap().contains("FixturePass418"));
+
+    let invalid = raw.replace(
+        "\"type\":\"encrypted_content\"",
+        "\"type\":\"unknown_part\"",
+    );
+    let response = submit(invalid).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        *requests.lock().unwrap(),
+        [raw.replace("FixturePass418", "[PASSWORD_1]")]
+    );
+    stop.send(()).unwrap();
+    server.await.unwrap().unwrap();
+    mock.abort();
+}
+
 pub(super) async fn gateway(
     provider: Provider,
     upstream: &str,

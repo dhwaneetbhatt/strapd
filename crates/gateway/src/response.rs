@@ -301,11 +301,13 @@ fn restore_response_output(value: &mut Value, vault: &VaultView<'_>) -> Result<b
 
 fn restore_response_item(item: &mut Value, vault: &VaultView<'_>) -> Result<bool, Error> {
     match item["type"].as_str() {
-        Some("message") => Ok(item["content"].as_array_mut().is_some_and(|parts| {
-            parts
-                .iter_mut()
-                .fold(false, |changed, part| restore_part(part, vault) | changed)
-        })),
+        Some("message" | "agent_message") => {
+            Ok(item["content"].as_array_mut().is_some_and(|parts| {
+                parts
+                    .iter_mut()
+                    .fold(false, |changed, part| restore_part(part, vault) | changed)
+            }))
+        }
         Some("function_call") => restore_arguments(&mut item["arguments"], vault),
         Some("custom_tool_call") => Ok(restore_text(&mut item["input"], vault)),
         Some("web_search_call") => {
@@ -341,7 +343,7 @@ fn restore_response_item(item: &mut Value, vault: &VaultView<'_>) -> Result<bool
 
 fn restore_part(part: &mut Value, vault: &VaultView<'_>) -> bool {
     match part["type"].as_str() {
-        Some("output_text") => restore_text(&mut part["text"], vault),
+        Some("input_text" | "output_text") => restore_text(&mut part["text"], vault),
         Some("refusal") => restore_text(&mut part["refusal"], vault),
         _ => false,
     }

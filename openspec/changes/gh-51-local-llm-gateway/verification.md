@@ -121,3 +121,5 @@ These single-run timings include process startup and client work. The smoke test
 The first hosted CI run failed on a newer Clippy rule for fixed-size slice iteration. The Windows vault job passed. The follow-up uses fixed-size arrays and updates the locked serde_json version to 1.0.157.
 
 Gateway regression tests check idle connection cleanup, rejection of mixed session identity, valid Codex prompts, and an error from a failed vault write during shutdown. The release wrapper still sends tokenized requests and restores values with both installed clients against a local mock.
+
+A Codex 0.174.0 session failed when it first sent an `agent_message` from a subagent. The request and response tests use synthetic equivalents. They verify that the gateway tokenizes plaintext parts, preserves encrypted parts and metadata, and rejects unknown part types before forwarding.

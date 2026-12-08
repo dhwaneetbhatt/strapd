@@ -73,3 +73,4 @@
 - [x] 9.3 Require consistent session identity and reject unexpected headers in explicit headerless mode.
 - [x] 9.4 Keep valid Codex prompts and option values while rejecting routing overrides.
 - [x] 9.5 Report vault write and flush errors at shutdown.
+- [x] 9.6 Tokenize plaintext in Codex subagent messages and preserve encrypted parts and metadata.

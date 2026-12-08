@@ -169,6 +169,7 @@ fn responses_item(input: &str, item: &Node, leaves: &mut Vec<Leaf>) -> Result<()
                 .ok_or("missing message content")?,
             leaves,
         ),
+        Some("agent_message") => responses_agent_message(input, item, leaves),
         Some("function_call") => {
             let arguments = item
                 .field(input, "arguments")?
@@ -190,6 +191,28 @@ fn responses_item(input: &str, item: &Node, leaves: &mut Vec<Leaf>) -> Result<()
         Some("reasoning" | "compaction" | "additional_tools" | "item_reference") => Ok(()),
         _ => Err("unsupported Responses input item"),
     }
+}
+
+fn responses_agent_message(input: &str, item: &Node, leaves: &mut Vec<Leaf>) -> Result<(), Error> {
+    let content = item
+        .field(input, "content")?
+        .ok_or("missing agent message content")?;
+    for part in array(content)? {
+        let kind = part
+            .field(input, "type")?
+            .ok_or("missing agent message part type")?
+            .string(input)?;
+        match kind.as_ref() {
+            "input_text" => text_field(input, part, "text", leaves)?,
+            "encrypted_content" => {
+                part.field(input, "encrypted_content")?
+                    .ok_or("missing encrypted agent message content")?
+                    .string(input)?;
+            }
+            _ => return Err("unsupported Responses agent message part"),
+        }
+    }
+    Ok(())
 }
 
 fn web_search_action(input: &str, item: &Node, leaves: &mut Vec<Leaf>) -> Result<(), Error> {

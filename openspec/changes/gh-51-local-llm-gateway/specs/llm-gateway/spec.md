@@ -101,6 +101,11 @@ The gateway SHALL NOT write request or response bodies, vault values or credenti
 - **WHEN** a user runs `strapd-gateway run -- codex` with a supported login
 - **THEN** Responses requests use the local gateway over HTTP/SSE, encrypted reasoning remains opaque, and tokens in tool inputs and replies are restored
 
+#### Scenario: Codex subagent message
+
+- **WHEN** Codex includes an `agent_message` item in a model request
+- **THEN** the gateway tokenizes plaintext message parts and preserves encrypted parts, participant identifiers, and protocol metadata
+
 #### Scenario: Claude Code
 - **WHEN** a user runs `strapd-gateway run -- claude`
 - **THEN** Claude Code's model requests flow through the gateway with the user's existing login, and the command exits with Claude Code's exit code

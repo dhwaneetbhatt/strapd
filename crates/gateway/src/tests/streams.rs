@@ -161,6 +161,25 @@ fn responses_restores_web_search_text_but_preserves_metadata() {
 }
 
 #[test]
+fn responses_restores_subagent_text_and_keeps_encrypted_content() {
+    let vault = vault();
+    let view = VaultView::new(&vault).unwrap();
+    let item = json!({"type":"agent_message","id":"amsg_fixture","author":"agent-one","recipient":"agent-two","content":[
+        {"type":"input_text","text":"[PASSWORD_1]"},
+        {"type":"encrypted_content","encrypted_content":"[PASSWORD_1]"}
+    ]});
+    let mut stream = Stream::new(Provider::Responses);
+    let event = format!(
+        "data: {}\n\n",
+        json!({"type":"response.output_item.done","item":item})
+    );
+    let restored = stream.event(&event, &view).unwrap();
+    let mut expected = item;
+    expected["content"][0]["text"] = json!("fixture\\value");
+    assert_eq!(data(&restored).next().unwrap()["item"], expected);
+}
+
+#[test]
 fn unexpected_upstream_shapes_do_not_panic() {
     let vault = vault();
     let view = VaultView::new(&vault).unwrap();
