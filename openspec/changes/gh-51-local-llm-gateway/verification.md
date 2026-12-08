@@ -123,3 +123,5 @@ The first hosted CI run failed on a newer Clippy rule for fixed-size slice itera
 Gateway regression tests check idle connection cleanup, rejection of mixed session identity, valid Codex prompts, and an error from a failed vault write during shutdown. The release wrapper still sends tokenized requests and restores values with both installed clients against a local mock.
 
 A Codex 0.174.0 session failed when it first sent an `agent_message` from a subagent. The request and response tests use synthetic equivalents. They verify that the gateway tokenizes plaintext parts, preserves encrypted parts and metadata, and rejects unknown part types before forwarding.
+
+The Linux dependency tree confirms that the gateway still builds the synchronous D-Bus Secret Service backend with encryption and vendoring. Enabling those features on that backend removes the inactive zbus dependency chain from the lockfile.
