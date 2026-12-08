@@ -90,6 +90,10 @@ The gateway SHALL keep one vault per session, so that a resumed session restores
 ### Requirement: Gateway never records request content
 The gateway SHALL NOT write request or response bodies, vault values or credentials to logs, error messages or files other than encrypted vaults. At startup, the process SHALL disable core dumps. On Linux it SHALL lock vault memory against swapping, and SHALL warn and continue when the lock limit is reached.
 
+#### Scenario: Idle upstream
+- **WHEN** an upstream response makes no read progress for five minutes
+- **THEN** the gateway fails the request or closes the started stream
+
 #### Scenario: Upstream error
 - **WHEN** the provider returns an error for a tokenized request
 - **THEN** the gateway relays the error and logs at most the status code and endpoint

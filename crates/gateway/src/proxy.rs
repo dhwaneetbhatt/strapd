@@ -58,6 +58,7 @@ impl Proxy {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(30))
+            .read_timeout(Duration::from_secs(300))
             .build()
             .map_err(|_| "upstream client unavailable")?;
         Ok(Self {
