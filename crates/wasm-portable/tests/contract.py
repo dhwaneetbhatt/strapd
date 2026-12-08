@@ -168,6 +168,8 @@ def verify_core_tokenization(core):
     assert restore("", "[PASSWORD_1]", b"bad") == "Vault state is invalid"
     assert restore("", "[PASSWORD_1]", b"") == ("[PASSWORD_1]", "")
     assert tokenized(["password=alpha", "bob@example.com"], state) == (texts, state)
+    _, known = tokenized(["password=FixturePass812"], b"")
+    assert tokenized(["repeat FixturePass812"], known) == (["repeat [PASSWORD_1]"], known)
 
 
 def verify_diff(host, core):
@@ -303,6 +305,10 @@ def verify_component(host):
 
     tokenized = ok("tokenize", ["password=Alpha1", "admin=alice@example.com"], b"", 255, 63)
     assert tokenized.texts == ["password=[PASSWORD_1]", "admin=[EMAIL_1]"]
+    known = ok("tokenize", ["password=FixturePass812"], b"", 255, 63)
+    assert ok("tokenize", ["repeat FixturePass812"], known.state, 255, 63).texts == [
+        "repeat [PASSWORD_1]"
+    ]
     whole = ok("detokenize", "", "password=[PASSWORD_1] admin=[EMAIL_1]",
                tokenized.state, 255, 63, "none")
     assert whole.text == "password=Alpha1 admin=alice@example.com"

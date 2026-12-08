@@ -1,0 +1,34 @@
+[package]
+name = "strapd-gateway"
+version = "1.6.0"
+edition = "2024"
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+async-stream = "0.3"
+blake3 = "1.8"
+bytes = "1"
+chacha20poly1305 = "0.10"
+clap = { version = "4.6.7", features = ["derive"] }
+getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+libc = "0.2"
+memchr = "2.8"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+strapd-core = { path = "../core", default-features = false }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "signal", "process", "sync", "time"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Enable these features on the active backend to avoid locking the optional zbus backend.
+dbus-secret-service = { version = "4.2", features = ["crypto-rust", "vendored"] }
+keyring = { version = "3.6.3", features = ["sync-secret-service"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
+proptest = "1.10"

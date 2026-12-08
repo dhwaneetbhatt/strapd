@@ -239,9 +239,30 @@ fn state(c: &mut Criterion) {
     group.finish();
 }
 
+fn known_values(c: &mut Criterion) {
+    let mut group = c.benchmark_group("known-values");
+    for entries in [10, 1_000, 10_000] {
+        let initial: String = (0..entries)
+            .map(|i| format!("password=Fixture{i:08x}xyz\n"))
+            .collect();
+        let (mut vault, state) = vault_for(&initial);
+        let input = format!("Use (Fixture{:08x}xyz).", entries - 1);
+        group.bench_function(BenchmarkId::new("loaded", entries), |b| {
+            b.iter(|| {
+                let mut loaded = Vault::from_bytes(black_box(&state)).unwrap();
+                black_box(tokenize(&input, Selection::ALL, &mut loaded).unwrap().len());
+            });
+        });
+        group.bench_function(BenchmarkId::new("warm", entries), |b| {
+            b.iter(|| black_box(tokenize(black_box(&input), Selection::ALL, &mut vault).unwrap()));
+        });
+    }
+    group.finish();
+}
+
 criterion_group! {
     name = benches;
     config = Criterion::default();
-    targets = masking, restoration, deltas, state
+    targets = masking, restoration, deltas, state, known_values
 }
 criterion_main!(benches);

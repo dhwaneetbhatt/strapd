@@ -1,5 +1,6 @@
 use std::{borrow::Cow, convert::Infallible, ops::Range};
 
+#[derive(Clone)]
 pub(crate) struct Span<T> {
     pub range: Range<usize>,
     pub value: T,

@@ -14,7 +14,7 @@ class UpdateHomebrewFormulaTest(unittest.TestCase):
             with self.subTest(tag=tag), tempfile.TemporaryDirectory() as directory:
                 formula = Path(directory) / "homebrew-tap/Formula/strapd.rb"
                 formula.parent.mkdir(parents=True)
-                formula.write_text('version "v1.3.0"\n' + "".join(
+                formula.write_text('version "v1.3.0"\n  def install\n    bin.install "strapd"\n  end\n' + "".join(
                     f'url "https://github.com/dhwaneetbhatt/strapd/releases/download/v1.3.0/strapd-{platform}.tar.gz"\nsha256 "{"a" * 64}"\n'
                     for platform in platforms
                 ))
@@ -26,6 +26,7 @@ class UpdateHomebrewFormulaTest(unittest.TestCase):
                                env=environment, check=True, capture_output=True)
                 result = formula.read_text()
                 self.assertIn('version "1.5.0"', result)
+                self.assertIn('bin.install "strapd", "strapd-gateway"', result)
                 self.assertNotIn('version "v1.5.0"', result)
                 for platform in platforms:
                     self.assertIn(f"/download/{tag}/strapd-{platform}.tar.gz", result)

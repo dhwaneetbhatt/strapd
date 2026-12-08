@@ -17,7 +17,7 @@ help:
 	@echo "  cli-build             - Build CLI crate (debug)"
 	@echo "  cli-release           - Build CLI crate (release)"
 	@echo "  rust-test             - Run Rust tests"
-	@echo "  rust-bench            - Benchmark core text diff (BENCH_ARGS supported)"
+	@echo "  rust-bench            - Benchmark core (BENCH and BENCH_ARGS supported)"
 	@echo "  wasm-build            - Build WASM module for webapp"
 	@echo "  extension-build       - Build the unpacked browser extension"
 	@echo "  extension-package     - Build a production extension ZIP with checksums"
@@ -71,8 +71,9 @@ rust-lint:
 	cargo clippy --all-targets -- -D warnings
 
 .PHONY: rust-bench
+BENCH ?= text_diff
 rust-bench:
-	cargo bench -p strapd-core --bench text_diff $(BENCH_ARGS)
+	cargo bench -p strapd-core --bench $(BENCH) $(BENCH_ARGS)
 
 rust-audit:
 	cargo audit
@@ -88,7 +89,7 @@ rust-install-coverage:
 
 # Build all Rust crates (debug)
 rust-build:
-	cargo build
+	cargo build $(BUILD_ARGS)
 
 # Build only the CLI crate (debug)
 cli-build:
