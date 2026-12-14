@@ -1,10 +1,37 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureSelection, findEditableTarget, insertText } from "../src/insert";
+import { stubPasteEvent } from "./paste-event";
 
 describe("insertText", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
     window.getSelection()?.removeAllRanges();
+    stubPasteEvent();
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([true, false])("uses the site's insertion once (preventDefault: %s)", (cancels) => {
+    const textarea = document.createElement("textarea");
+    document.body.append(textarea);
+    textarea.value = "abc";
+    textarea.focus();
+    const handle = vi.fn((event: ClipboardEvent) => {
+      expect(event.clipboardData?.types).toEqual(["text/plain"]);
+      expect(event.clipboardData?.getData("text/plain")).toBe("[REDACTED]");
+      expect(textarea.selectionStart).toBe(1);
+      expect(textarea.selectionEnd).toBe(2);
+      textarea.setRangeText(event.clipboardData!.getData("text/plain"));
+      if (cancels) {
+        event.preventDefault();
+      }
+    });
+    textarea.addEventListener("paste", handle);
+
+    insertText(textarea, "[REDACTED]", { start: 1, end: 2 });
+
+    expect(handle).toHaveBeenCalledTimes(1);
+    expect(textarea.value).toBe("a[REDACTED]c");
   });
 
   it("replaces the selected textarea range and restores the caret", () => {
@@ -19,6 +46,8 @@ describe("insertText", () => {
     textarea.setSelectionRange(6, 11);
 
     const events: InputEvent[] = [];
+    const offered = vi.fn();
+    textarea.addEventListener("paste", offered);
     textarea.addEventListener("input", (event) => {
       events.push(event as InputEvent);
     });
@@ -26,6 +55,7 @@ describe("insertText", () => {
     insertText(textarea, "there");
 
     expect(textarea.value).toBe("hello there");
+    expect(offered).toHaveBeenCalledTimes(1);
     expect(textarea.selectionStart).toBe(11);
     expect(textarea.selectionEnd).toBe(11);
     expect(events).toHaveLength(1);
@@ -69,15 +99,31 @@ describe("insertText", () => {
   });
 
   it("honors maxlength when inserting into a text control", () => {
-    document.body.innerHTML = '<textarea maxlength="3"></textarea>';
+    document.body.innerHTML = '<textarea maxlength="4"></textarea>';
     const textarea = document.querySelector("textarea");
     if (!textarea) {
       throw new Error("textarea missing");
     }
 
-    insertText(textarea, "abcdef");
+    textarea.focus();
+    insertText(textarea, "a\r\nbcdef");
 
-    expect(textarea.value).toBe("abc");
+    expect(textarea.value).toBe("a\nbc");
+    expect(textarea.selectionStart).toBe(4);
+    expect(textarea.selectionEnd).toBe(4);
+  });
+
+  it("uses the original selection when an unhandled listener moves the textarea caret", () => {
+    const textarea = document.createElement("textarea");
+    document.body.append(textarea);
+    textarea.value = "abcXYZ";
+    textarea.focus();
+    textarea.setSelectionRange(0, 3);
+    textarea.addEventListener("paste", () => textarea.setSelectionRange(3, 6));
+
+    insertText(textarea, "a\r\nb");
+
+    expect(textarea.value).toBe("a\nbXYZ");
     expect(textarea.selectionStart).toBe(3);
     expect(textarea.selectionEnd).toBe(3);
   });
@@ -100,9 +146,62 @@ describe("insertText", () => {
     selection.removeAllRanges();
     selection.addRange(range);
 
-    insertText(editable, " world");
+    insertText(editable, " world\n<&>\r\nlast");
 
-    expect(editable.textContent).toBe("hello world");
+    expect(editable.querySelector("span")?.innerHTML).toBe(" world<br>&lt;&amp;&gt;<br>last");
+  });
+
+  it.each([
+    ["one line", "insertText", "one line"],
+    [
+      "<tag>&\r\n  next\rlast\n",
+      "insertHTML",
+      '<span style="white-space: pre-wrap">&lt;tag&gt;&amp;<br>  next<br>last<br></span>',
+    ],
+  ])("uses the appropriate native editing command for %j", (text, command, value) => {
+    const editable = document.createElement("div");
+    editable.contentEditable = "true";
+    editable.tabIndex = 0;
+    document.body.append(editable);
+    editable.focus();
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+    try {
+      insertText(editable, text);
+      expect(execCommand).toHaveBeenCalledExactlyOnceWith(command, false, value);
+    } finally {
+      Reflect.deleteProperty(document, "execCommand");
+    }
+  });
+
+  it("recognizes a contenteditable listener that inserts only a break without cancelling", () => {
+    const editor = document.createElement("div");
+    editor.tabIndex = 0;
+    document.body.append(editor);
+    editor.focus();
+    editor.addEventListener("paste", () => editor.append(document.createElement("br")));
+
+    insertText(editor, "\n");
+
+    expect(editor.innerHTML).toBe("<br>");
+  });
+
+  it("preserves trailing breaks in a plaintext-only editor", () => {
+    const editor = document.createElement("div");
+    editor.contentEditable = "plaintext-only";
+    editor.tabIndex = 0;
+    document.body.append(editor);
+    editor.focus();
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+    try {
+      insertText(editor, "last\n\n");
+
+      expect(editor.innerHTML).toBe("last<br><br>");
+      expect(execCommand).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(document, "execCommand");
+    }
   });
 
   it("inserts into the target even when another control owns focus", () => {
@@ -113,8 +212,12 @@ describe("insertText", () => {
     }
 
     other.focus();
+    const offered = vi.fn();
+    target.addEventListener("paste", offered);
     insertText(target, "X");
 
+    expect(offered).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(other);
     expect(target.value).toBe("X");
     expect(other.value).toBe("");
   });

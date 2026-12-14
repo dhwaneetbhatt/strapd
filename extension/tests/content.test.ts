@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, PAUSE_DURATION_MS } from "../src/storage";
 import type { ExtensionSettings, PasteMode, ScanResponse } from "../src/types";
+import { stubPasteEvent } from "./paste-event";
 
 let scanResponse: ScanResponse;
 let resumeResponse: { mode: PasteMode } | undefined = { mode: "ask" };
@@ -41,6 +42,7 @@ const localSet = vi.fn(
 const originalAttachShadow = Element.prototype.attachShadow;
 
 beforeAll(async () => {
+  stubPasteEvent();
   Element.prototype.attachShadow = function (_init: ShadowRootInit): ShadowRoot {
     return originalAttachShadow.call(this, { mode: "open" }) as ShadowRoot;
   };
@@ -89,6 +91,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  vi.unstubAllGlobals();
   Element.prototype.attachShadow = originalAttachShadow;
   if (originalLocation) {
     Object.defineProperty(window, "location", originalLocation);
@@ -385,6 +388,29 @@ describe("content paste flow", () => {
     expect(overlayRoot("strapd-warning")).toBeNull();
     expect(rectSpy).not.toHaveBeenCalled();
     rectSpy.mockRestore();
+  });
+
+  it("passes the chosen text to the page without scanning or cancelling its own paste", async () => {
+    setSettings({ ...DEFAULT_SETTINGS, mode: "auto" });
+    dirtyResponse();
+    const textarea = mountTextarea();
+    const seen: Array<{ text: string | undefined; prevented: boolean }> = [];
+    textarea.addEventListener("paste", (event) => {
+      seen.push({
+        text: event.clipboardData?.getData("text/plain"),
+        prevented: event.defaultPrevented,
+      });
+    });
+
+    const original = dispatchPasteAt("Contact dev@example.com", textarea);
+    await nextTick();
+
+    expect(original.defaultPrevented).toBe(true);
+    expect(seen).toEqual([{ text: "Contact [REDACTED_EMAIL]", prevented: false }]);
+    expect(sendMessage.mock.calls.filter(([request]) =>
+      (request as { type: string }).type === "SCAN_TEXT",
+    )).toHaveLength(1);
+    expect(textarea.value).toBe("Contact [REDACTED_EMAIL]");
   });
 });
 

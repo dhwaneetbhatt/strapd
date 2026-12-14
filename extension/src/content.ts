@@ -1,6 +1,7 @@
 import { getLocalSettings, sendToWorker } from "./chrome";
 import {
   captureSelection,
+  dispatchingSyntheticPaste,
   findEditableTarget,
   insertText,
   isNonEditableBoundary,
@@ -31,6 +32,7 @@ let activeOverlay: Dismissable | null = null;
 
 function onPaste(event: ClipboardEvent): void {
   if (
+    dispatchingSyntheticPaste ||
     !settings ||
     (!isSiteProtected(settings, window.location.href) && !hasFixtureOptIn()) ||
     (settings.mode === "paused" && !isPauseExpired(settings.pauseUntil))
@@ -198,6 +200,9 @@ async function askBeforePaste(
     return;
   }
 
+  if (document.activeElement === document.body) {
+    target.focus({ preventScroll: true });
+  }
   insertPreservingEdits(
     target,
     selection.action === "scrubbed" ? response.scrubbedText : text,
