@@ -32,3 +32,5 @@ A generated payload with the same line lengths reached the signed-out ChatGPT te
 ## Independent review
 
 The review found four edge cases. The implementation now normalizes text-control line endings before applying `maxlength`, restores the original selection if an unhandled listener moves it, detects markup-only inserts, and preserves indentation in rich editors and trailing breaks in plaintext-only editors. The re-review confirmed the fixes.
+
+PR review identified a gap in the plaintext-only test. In Chromium, pasting `last\n\n` initially rendered two lines. With the terminal placeholder break, the same paste renders three lines, and the next keystroke appears on the third line. The Playwright regression checks both behaviors.

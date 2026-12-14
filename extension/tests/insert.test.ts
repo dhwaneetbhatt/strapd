@@ -197,7 +197,7 @@ describe("insertText", () => {
     try {
       insertText(editor, "last\n\n");
 
-      expect(editor.innerHTML).toBe("last<br><br>");
+      expect(editor.innerHTML).toBe("last<br><br><br>");
       expect(execCommand).not.toHaveBeenCalled();
     } finally {
       Reflect.deleteProperty(document, "execCommand");

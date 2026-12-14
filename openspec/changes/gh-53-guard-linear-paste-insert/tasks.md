@@ -31,3 +31,4 @@
 - [ ] 4.2 Check the default-site paste flow manually on ChatGPT, Claude, and Gemini with a large multi-line paste in ask and auto modes: the page stays responsive, the text appears once with its line breaks, and a clean long paste on ChatGPT still becomes an attachment. Record the results in `verification.md`.
 - [x] 4.3 Run `make webapp-lint` and `make rust-fmt-check` (pre-commit gates), then `openspec validate gh-53-guard-linear-paste-insert --strict`
 - [x] 4.4 Obtain an independent correctness review of the insertion change and resolve its findings
+- [x] 4.5 Add a Chromium regression for rendered trailing blank lines and subsequent typing in a plaintext-only editor

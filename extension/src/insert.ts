@@ -395,6 +395,16 @@ function insertWithRange(target: HTMLElement, text: string, range: Range): void 
   const lastLine = content.lastChild!;
   range.insertNode(fragment);
 
+  if (
+    target.contentEditable === "plaintext-only" &&
+    lines.length > 1 &&
+    lastLine.textContent === "" &&
+    isAtEditorEnd(target, lastLine)
+  ) {
+    // Chrome needs a terminal placeholder to render the last empty line.
+    lastLine.parentNode?.insertBefore(document.createElement("br"), lastLine.nextSibling);
+  }
+
   if (ownsFocus(target)) {
     const caret = endRange(lastLine);
     if (caret) {
@@ -403,6 +413,17 @@ function insertWithRange(target: HTMLElement, text: string, range: Range): void 
   }
 
   dispatchInput(target, text);
+}
+
+function isAtEditorEnd(target: HTMLElement, node: Node): boolean {
+  for (let current: Node | null = node; current && current !== target; current = current.parentNode) {
+    for (let sibling = current.nextSibling; sibling; sibling = sibling.nextSibling) {
+      if (sibling instanceof Element || (sibling instanceof Text && sibling.length > 0)) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 function dispatchInput(target: HTMLElement, text: string): void {
