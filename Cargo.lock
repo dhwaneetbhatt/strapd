@@ -2572,7 +2572,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "strapd"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "clap",
  "copypasta",
@@ -2585,7 +2585,7 @@ dependencies = [
 
 [[package]]
 name = "strapd-core"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "aho-corasick",
  "base64",
@@ -2615,7 +2615,7 @@ dependencies = [
 
 [[package]]
 name = "strapd-gateway"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "async-stream",
  "blake3",
@@ -2641,7 +2641,7 @@ dependencies = [
 
 [[package]]
 name = "strapd-wasm"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "getrandom 0.4.3",
  "serde",
@@ -2652,7 +2652,7 @@ dependencies = [
 
 [[package]]
 name = "strapd-wasm-portable"
-version = "1.6.0"
+version = "1.6.1"
 dependencies = [
  "serde_json",
  "strapd-core",

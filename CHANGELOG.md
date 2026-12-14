@@ -6,8 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.6.1] - 2026-12-14
+
+### gateway
+
+- feat: add a local LLM gateway with reversible redaction for Claude Code and Codex on macOS and Linux (#52)
+
 ### browser extension
 
+- chore: bump Strapd Guard to `0.1.1`
 - fix: keep protected pages responsive when pasting large multi-line text (#53)
 - fix: let site editors handle the text selected by Strapd Guard, preserving site-specific paste behavior when supported
 
