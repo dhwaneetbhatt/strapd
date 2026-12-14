@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### browser extension
+
+- fix: keep protected pages responsive when pasting large multi-line text (#53)
+- fix: let site editors handle the text selected by Strapd Guard, preserving site-specific paste behavior when supported
+
 ## [v1.6.0] - 2026-12-07
 
 ### core
